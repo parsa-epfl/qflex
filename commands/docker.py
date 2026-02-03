@@ -73,9 +73,12 @@ class DockerStarter(Executor):
         -v {cwd}/multi-node-scripts/:/home/dev/qflex/multi-node-scripts \
         -v {cwd}/parallel-qemu/:/home/dev/qflex/parallel-qemu \
         -v {cwd}/qemu/:/home/dev/qflex/qemu \
+        -v {cwd}/multi-node-web-search/:/home/dev/qflex/multi-node-web-search \
+        -v {cwd}/WormCacheQFlex:/home/dev/qflex/WormCacheQFlex \
         {micro_scripts} \
         --security-opt seccomp=unconfined \
-        --cap-add SYS_PTRACE \
+        --cap-add SYS_PTRACE --cap-add SYS_ADMIN \
+        --pid=host \
         --cap-add=NET_ADMIN --device=/dev/net/tun  \
         {self.start_directory} \
         {commands_mount} {binary_mount} {self.docker_image_name}
