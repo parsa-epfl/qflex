@@ -1,7 +1,8 @@
 import abc
 import subprocess
 import os
-from typing import List, Tuple
+import time
+from multiprocessing import Pool
 
 
 class Executor(abc.ABC):
@@ -10,7 +11,7 @@ class Executor(abc.ABC):
     def cmd(self) -> str:
         pass
 
-    def execute(self, to_stdio: bool = True, run_in_background: bool = False):
+    def execute(self, to_stdio: bool = True, run_in_background: bool = False) -> bool:
         args = self.cmd()
         cwd = os.getcwd()
         if isinstance(args, str):
@@ -22,7 +23,7 @@ class Executor(abc.ABC):
         # TODO look into if shell needs to be turned False
         if run_in_background:
             # Background: optionally inherit stdio or capture, but you manage the pipes.
-            return subprocess.Popen(
+            subprocess.Popen(
                 arg,
                 shell=True,
                 stdout=None if to_stdio else subprocess.PIPE,
@@ -30,6 +31,8 @@ class Executor(abc.ABC):
                 text=True,
                 cwd=cwd,
             )
+            return True
+
 
         # Foreground: safer to use subprocess.run (no deadlock). 
         if to_stdio:
@@ -39,7 +42,7 @@ class Executor(abc.ABC):
                 text=True,
                 cwd=cwd,
             )
-            return r
+            return r.returncode == 0
         else:
             r = subprocess.run(
                 arg,
@@ -48,8 +51,48 @@ class Executor(abc.ABC):
                 capture_output=True,
                 cwd=cwd,
             )
-            return r
+            return r.returncode == 0
+    
+    def get_log_file_address(self):
+        raise NotImplementedError("log_file_address is not implemented for this executor.")
+    def get_err_file_address(self):
+        raise NotImplementedError("err_file_address is not implemented for this executor.")
+    
+class SimpleCMDExecutor(Executor):
+    
+    def __init__(self, command: str):
+        self.command = command
+
+    def cmd(self) -> str:
+        return self.command
         
+class SequentialGroupExecutor(Executor):
+
+    def __init__(self, children: list[Executor]):
+        self.children = children
+
+    def execute(self, to_stdio = True, run_in_background = False):
+        # One by one execute the children and stop if any of them fails
+        results = []
+        for child in self.children:
+            result = child.execute(to_stdio=to_stdio, run_in_background=run_in_background)
+            results.append((child, result))
+            if not result:
+                # read ouptut and error for debugging
+                err_f = child.get_err_file_address()
+                log_f = child.get_log_file_address()
+                err = ""
+                log = ""
+                if err_f is not None and os.path.exists(err_f):
+                    with open(err_f, "r") as f:
+                        err = f.read()
+                if log_f is not None and os.path.exists(log_f):
+                    with open(log_f, "r") as f:
+                        log = f.read()
+                raise RuntimeError(f"{child.__class__.__name__} failed \nstdout:\n{log}\nstderr:\n{err}")
+        
+        return True
+
 class ParallelExecutor(Executor):
 
     def cmd(self) -> str:
@@ -58,24 +101,36 @@ class ParallelExecutor(Executor):
     def __init__(self, children: list[Executor]):
         self.children = children
 
+    @staticmethod
+    def _execute_child(args):
+        child: Executor = args[0]
+        to_stdio: bool = args[1]
+        return child.execute(to_stdio=to_stdio, run_in_background=False)
+
     def execute(self, to_stdio: bool = False, run_in_background: bool = False):
-        processes: List[Tuple[Executor, subprocess.Popen]] = []
-        for child in self.children:
-            proc = child.execute(to_stdio=to_stdio, run_in_background=True)
-            processes.append((child, proc))
+        assert not run_in_background, "run_in_background is not supported for ParallelExecutor."
 
-        if run_in_background:
-            return processes
+        results: list[bool] = []
+        with Pool(processes=len(self.children)) as pool:
+            async_results = [
+                pool.apply_async(ParallelExecutor._execute_child, ((child, to_stdio),))
+                for child in self.children
+            ]
 
-        for _, proc in processes:
-            proc.wait()
-            print(f"Process for {proc.args} finished with return code {proc.returncode}.")
+            while True:
+                time.sleep(0.1)
+                for i, r in enumerate(async_results):
+                    if r.ready():
+                        result: bool = r.get()
+                        if not result:
+                            pool.terminate()
+                            raise RuntimeError(
+                                f"{self.children[i].__class__.__name__} failed."
+                            )
+                if all(r.ready() for r in async_results):
+                    break
 
-        failed = [(child, proc) for child, proc in processes if proc.returncode != 0]
-        if failed:
-            descriptions = [f"  {child.__class__.__name__} (rc={proc.returncode})" for child, proc in failed]
-            raise RuntimeError(
-                f"{len(failed)}/{len(processes)} parallel tasks failed:\n" + "\n".join(descriptions)
-            )
 
-        return processes
+        return True
+
+

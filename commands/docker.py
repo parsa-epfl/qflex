@@ -58,6 +58,7 @@ class DockerStarter(Executor):
 
         
         # TODO remove unecessary mounts including .sh ones and micro_scripts
+        # TODO make shared memory size equal to 512 * number of partitions
         return f"""
         docker run -it --entrypoint /bin/bash \
         -v {self.mounting_folder}:{self.mounting_folder} \
@@ -76,12 +77,14 @@ class DockerStarter(Executor):
         -v {cwd}/multi-node-web-search/:/home/dev/qflex/multi-node-web-search \
         -v {cwd}/WormCacheQFlex:/home/dev/qflex/WormCacheQFlex \
         -v {cwd}/clean_up.sh:/home/dev/qflex/clean_up.sh\
+        -v {cwd}/multi-node-experiments:/home/dev/qflex/multi-node-experiments \
+        -v {cwd}/multi-node-web-search_virtio/:/home/dev/qflex/multi-node-web-search_virtio \
         {micro_scripts} \
         --security-opt seccomp=unconfined \
         --cap-add SYS_PTRACE --cap-add SYS_ADMIN \
         --pid=host \
         --cap-add=NET_ADMIN --device=/dev/net/tun  \
-        --shm-size=512m \
+        --shm-size=32g \
         {self.start_directory} \
         {commands_mount} {binary_mount} {self.docker_image_name}
         """
