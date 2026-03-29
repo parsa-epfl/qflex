@@ -326,7 +326,27 @@ class ExperimentContext(BaseModel):
                 os.system(f"cp /home/dev/qflex/kraken_out/{f} {self.get_experiment_folder_address()}/lib/{f}")
 
         
+    def shm_clean_up(self):
+        
+        shm_recvs = self.get_shm_names(recieve=True)
+        shm_sends = self.get_shm_names(recieve=False)
+        all_shm_names = shm_recvs + shm_sends
 
+        for shm_name in all_shm_names:
+            shm_path = f"/dev/shm/{shm_name}"
+            if os.path.exists(shm_path):
+                print(f"Removing shared memory file {shm_path}...")
+                # Force femove the file
+                os.system(f"rm -f {shm_path}")
+            else:
+                print(f"Shared memory file {shm_path} does not exist, skipping removal.")
+
+
+    def clean_up(self):
+        self.shm_clean_up()
+
+
+        
 
     def setup_nic_args(self):
         # TODO move this to simulation context later
@@ -355,7 +375,7 @@ class ExperimentContext(BaseModel):
                     dev = f" -device e1000,netdev=net{i},{mac_address} "
                 elif net_dev == 'virtio-net-pci':
                     pci_addr = 0x10 + i
-                    dev = f" -device virtio-net-pci,netdev=net{i},bus=pcie.0,addr=0x{pci_addr:02x},{mac_address} "
+                    dev = f" -device virtio-net-pci,netdev=net{i},bus=pcie.0,addr=0x{pci_addr:02x},{mac_address},rx_queue_size=1024,tx_queue_size=256 "
                 else:
                     raise ValueError(f"Unsupported network device {net_dev} for neighbor {self.neighbor_node_list[i]}. Supported devices are 'e1000' and 'virtio-net-pci'.")
                 nic_command = nic_command + f"""  -netdev pdes,id=net{i},shm-send=/{shm_send},shm-recv=/{shm_recv},latencyns={latency_ns},sync={sync},master={str(self.is_master_node()).lower()} {dev} """
