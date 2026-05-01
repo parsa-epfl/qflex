@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+@MULTI_NODE.md
+
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## What this repo is
@@ -13,10 +15,10 @@ QFlex (PARSA-EPFL) is a full-system computer-architecture simulator that perform
 
 The repo glues together vendored projects (all git submodules; run `git submodule update --init --recursive` after clone — submodules are large):
 
-- [parallel-qemu/](parallel-qemu/) — the **fast** QEMU used for emulation and functional warming. Built without `--enable-libqflex`. In a prepared experiment's `run/` folder this is the unprefixed `qemu-system-aarch64` binary.
-- [WormCacheQFlex/](WormCacheQFlex/) — plugin loaded by **parallel-qemu during FW only**. Models long-term microarchitectural state (TLBs, branch predictor, caches). Not used in the timing phase, where Flexus has its own models. Expected at the repo root; `set_up_folders()` copies it into each experiment's `lib/`.
-- [qemu/](qemu/) — the **timing** QEMU. Built with `--enable-libqflex --enable-snapvm-external`. Its job is mostly committing instructions in lockstep with the timing model so the model can be verified. Has its own submodule, `middleware`, that brokers the QEMU↔Flexus connection. In `run/` this is `vanilla-qemu-system-aarch64` (here "vanilla" means *non-parallel*, not unpatched).
-- [flexus/](flexus/) — the timing model itself (Conan + CMake; build targets `knottykraken`, `semikraken`). Connects to the timing QEMU through the middleware shim.
+- [parallel-qemu/](parallel-qemu/) — the **fast** QEMU used for emulation and functional warming. Built without `--enable-libqflex`. In a prepared experiment's `run/` folder this is the unprefixed `qemu-system-aarch64` binary. See [parallel-qemu/CLAUDE.md](parallel-qemu/CLAUDE.md) for its internals (PDES multi-node stack, plugin loading).
+- [WormCacheQFlex/](WormCacheQFlex/) — plugin loaded by **parallel-qemu during FW only**. Models long-term microarchitectural state (TLBs, branch predictor, caches). Not used in the timing phase, where Flexus has its own models. Expected at the repo root; `set_up_folders()` copies it into each experiment's `lib/`. See [WormCacheQFlex/CLAUDE.md](WormCacheQFlex/CLAUDE.md) for its internals (modes, checkpoint format, `parameter.rs` regeneration).
+- [qemu/](qemu/) — the **timing** QEMU. Built with `--enable-libqflex --enable-snapvm-external`. Its job is mostly committing instructions in lockstep with the timing model so the model can be verified. Has its own submodule, `middleware`, that brokers the QEMU↔Flexus connection. In `run/` this is `vanilla-qemu-system-aarch64` (here "vanilla" means *non-parallel*, not unpatched). See [qemu/CLAUDE.md](qemu/CLAUDE.md) and [qemu/middleware/CLAUDE.md](qemu/middleware/CLAUDE.md) for the QFlex-specific delta and the QEMU↔Flexus IPC API.
+- [flexus/](flexus/) — the timing model itself (Conan + CMake; build targets `knottykraken`, `semikraken`). Connects to the timing QEMU through the middleware shim. See [flexus/CLAUDE.md](flexus/CLAUDE.md) for its internals (FLEXUS_API/QEMU_API surface, QMP commands, wiring files).
 
 
 ## Statistical sampling terminology
