@@ -130,6 +130,20 @@ Tests must drive the code we ship — never duplicate it.
 - **Never invoke a binary directly from a test or fixture** to "probe" capabilities (e.g. running `qemu-system-aarch64 -netdev pdes,...,latencyns=...` to gate a skip). That duplicates parsing/wiring logic in a place that can disagree with the real code path — and when it does disagree, the test silently lies. If a binary is stale, the *real* run will fail with the *real* error message; that's the signal you want. Gate skips on env vars, docker availability, or repo state — not on subprocess outputs of the very thing you're testing.
 - The same rule applies to "test helpers" that build commands by hand: if a helper duplicates what `cmd()` would emit, it'll drift from the real implementation. Either call the class or assert against its `cmd()` output.
 
+## Test environment hides tty-input bugs
+
+Real-run tests use [`_exec_in_container`](../../../tests/conftest.py) — `subprocess.run(["./dep", "exec", ...], capture_output=True, text=True, ...)` — and `./dep exec` calls `docker exec` **without `-t`** (see `commands/docker.py:DockerExec.cmd`, no `-t` flag). The container-side bash that runs `./qflex <phase>` therefore inherits stdin = pipe, NOT a tty. Any qemu invocation that calls `tcsetattr` on stdin (default `-serial mon:stdio` for phases without `interaction_script` / `interactive_tmux`, including init-warm / fw / run-*) silently returns `ENOTTY` here — no SIGTTOU, no hang, tests pass.
+
+Production users running the same `./qflex` from a `./dep start-docker` interactive shell (`docker run -it /bin/bash`) inherit a real `pts/0` tty, and qemu's `tcsetattr` on a background-process-group + foreground-tty raises **SIGTTOU**, gdb traps it, run hangs.
+
+The asymmetry means **a tty-input bug in qemu's wiring shows up only in production, never in the test suite**. The fix lives on the production side (we redirect qemu's stdin from `/dev/null`):
+
+- `commands/qemu.py:wrap_with_gdb` — appends ` < /dev/null` to its output unless `interactive_tmux=True`. Boot/load/init-warm/fw all route through this.
+- `commands/run_idx.py` — appends `< /dev/null` directly to its inline `gdb -batch ... vanilla-qemu-system-aarch64 ...` cmdline (which doesn't go through `wrap_with_gdb`). Covers run-idx + run-single-partition + run-partition since the latter two delegate to `RunIdxCommand`.
+- `commands/load.py` vanilla branch — same direct append for the bare `./vanilla-qemu-system-aarch64` invocation.
+
+When you add a new phase / new qemu cmdline shape, redirect stdin from `/dev/null` unless the phase is genuinely interactive (Path B / `interactive_tmux=true` only). **Don't rely on the test container's lack of a tty for correctness** — the bug just resurfaces in production. The `commands/multinode.py` debug helper is the one intentional exception (kept interactive for one-off poking).
+
 ## Adding a new test
 
 For a new pipeline phase (or any executor that follows the dispatch contract):
@@ -203,6 +217,8 @@ Multi-node test YAMLs run a leaf per node in parallel. If one node finishes (cle
 - **Executor `_kill_peer_qemus` (in [commands/executer.py](../../../commands/executer.py))** — symmetric: every leaf, on bash exit, `pkill -9 -f shm-send=/pdes_<neighbor>_to_<my>[part_<P>_][idx_<I>_]` for each of its neighbors. Match scope is per (peer, partition, idx) so concurrent unrelated experiments are unaffected. A `<basename>.killed_by_peer` sentinel is touched so the parent `_execute_group` doesn't treat the SIGKILL'd peer's non-zero rc as a real failure.
 - **Expect-script side** — every error branch must call `quit_qemu` before `exit 1`, and `quit_qemu` must short-circuit if the monitor is already gone (`catch {connect_telnet …}; return`). With those two in place, whichever leaf exits first drags the other down within ~5s.
 
+**Peer-kill is the safety net, not the primary sync.** It fires whether or not your per-node savevm has finalised. For a multi-node `boot` that ends in `savevm`, the master implicitly sees its own `save_snapshot()` complete via the `(qemu) ` prompt returning, but the follower has no such signal — relying on `expect eof` (which fires when peer-kill closes the follower's serial telnet) is timing-dependent and can SIGKILL the follower mid-finalise → corrupt qcow2. The deterministic completion marker is the literal string `savevm log 7` (the last `printf` inside `migration/savevm.c`'s `save_snapshot()`). Have the follower poll its own `Boot.log` for that needle via the `wait_for_substring` proc; let peer-kill stay an unused safety net. See the `expect-scripts` skill for the script-side pattern.
+
 Test fixture-wise, [tests/conftest.py](../../../tests/conftest.py)'s `dev_container` runs `./dep exec --command ./clean_up.sh` immediately after `./dep start-docker` so any leftover qemu / `/dev/shm/pdes_*` from the user's parallel manual runs is swept before the test starts. Don't bypass that — host-level `pkill` on the user's environment is rude.
 
 ## Recompiling submodules before tests (`QFLEX_RECOMPILE=1`)
@@ -274,6 +290,7 @@ Concretely:
 * Need to load a YAML the test depends on? `dep_injection.builder.build_experiment_context(path, component_overrides=...)`. Don't read YAML manually.
 * Need to check whether a snapshot exists in a qcow2? `tests/conftest.py::_qcow2_has_snapshot` / `require_snapshot` / `require_boot_login_zstd`. Don't shell out to `qemu-img snapshot -l` from the test body.
 * Driving an end-to-end pipeline phase? `_exec_in_container("./qflex <phase> -c <yaml>", timeout=...)`. The CLI command's body is the source of truth for what that phase does — what folders it produces, what files it writes. The test asserts on rc and on helper-derived artifact paths; it does not duplicate the path math.
+* Need to clean up before re-running? Call the same CLI (e.g. `./qflex partition-cleanup` / `./qflex unpartition` / `./clean_up.sh` / `./dep stop-docker`). Hand-rolled `rm -rf .../partition_*` or `pkill -9 qemu-system` in test code is the same anti-pattern as the partition-path example above.
 
 ```python
 # bad — reinvents production path layout in the test
@@ -287,6 +304,45 @@ assert os.path.exists(ctx.sub_experiments[0].get_partition_folder())
 ```
 
 Same rule applies to dry-run tests — when you want to assert on a sentinel file or a leaf log path, route it through the executor's existing path-builders rather than f-string'ing one yourself.
+
+## Post-pass log smell-test (mandatory after `make test`)
+
+`make test` returning rc 0 is a *necessary* but not *sufficient* signal — the python assertions only check what they were written to check. After it passes, walk the experiment-folder log files yourself, looking for things pytest doesn't.
+
+**How to find the experiment folder(s):** use `./qflex get-experiment-folder -c <yaml>` rather than hand-deriving `<mounting>/experiments/<sub>/`. The command runs the YAML through the same loader (extends → phase overlay → `_base_:`), pure-path-computes the group's folder followed by each sub-experiment's per-node folder, and prints them one per line. Filter to just the paths with `| grep '^/'` (the factory emits some `Node X has neighbors:` debug lines on the same stdout). Pipe into the smell-test loop instead of hard-coding `qflex_test_multi-node-0` etc. — that way the command stays correct as YAMLs change. For YAMLs with `keep_experiment_unique: true`, the printed path includes a fresh timestamp and won't match the run that just finished — for those, glob `<base>-*/` and pick the most recent.
+
+**Coverage**: every phase that the test suite actually ran in this invocation. For the chained pipeline that's `Boot → Load → InitWarm → FunctionalWarming → Partition → RunPartition → RunSinglePartition → RunIdx → Result`. Each phase writes its own logs under `<mounting>/experiments/<sub>/`:
+
+| Phase | Files to inspect (per-node sub-experiment folder) |
+|---|---|
+| Boot | `Boot.log`, `Boot.err`, plus (Path A) `expect_log.txt`, `qemu_serial.log`, `qemu_monitor.log`, captured artifacts (`ls_after_create.txt`, ping summary, etc.) |
+| Load | `Load.log`, `Load.err`, plus (Path A) `expect_log.txt`, `qemu_serial.log`, `qemu_monitor.log`, captured artifacts (`ls_after_load.txt`, `ping_summary_after_loadvm.txt`, `workload_state.txt`, `corruption_log_pre_savevm.txt`, etc.) |
+| InitWarm | `InitWarm.log`, `InitWarm.err` |
+| FunctionalWarming | `FunctionalWarming.log`, `FunctionalWarming.err` |
+| Partition / UnPartition / CleanPartition | typically nothing interesting (filesystem ops) but check the run's stdout for unexpected stderr |
+| RunPartition / RunSinglePartition / RunIdx | per-(partition, idx) leaf logs under `<exp>/run/partition_<P>/RunIdx_p<P>_i<I>.{log,err}` (and the parent `RunPartition_*.{log,err}` / `RunSinglePartition_*.{log,err}` if those phases produce one — confirm by listing the partition dir) |
+| Result | `RunResult.log`, `RunResult.err` |
+
+For very large logs (>~50 KB), `head -200` + `tail -200` is enough to show the phase's transition points (start banner / end banner / final exit). For everything else, read the whole file.
+
+**What to flag to the user** — anything pytest's assertions don't already cover, e.g.:
+
+- `segfault`, `Aborted`, `SIGSEGV`, `SIGBUS`, `core dumped`, `terminated by signal` lines in any `.log` / `.err`.
+- `Warning:` / `WARN` / `warning:` lines that look like they should have been errors (especially in `*.err`).
+- `failed to`, `could not`, `unable to`, `error:` substrings that the test ignored because `rc == 0`.
+- Empty or near-empty log files where the phase should have produced content (e.g. `Boot.log` < 1 KB after a successful boot is suspicious).
+- Truncated tail (last bytes don't include the phase's natural end marker — `savevm log 7` for Path A snapshots, `Generate N snapshots. Quit.` for FW, etc.). For multi-node savevm specifically: `savevm log 7` should appear in **every** node's `Boot.log` if the master issued `savevm`. Master-only is fine; follower-missing means the follower's per-node save was killed before finalising (often `_kill_peer_qemus` racing the follower) → that node's qcow2 won't have a usable snapshot.
+- Workload-side logs (`/tmp/corruption.log` exfiltrated as `corruption_log_pre_savevm.txt`, `workload_state.txt` rcs) showing irregularities the test's parsing didn't catch.
+- PDES-side anomalies in qemu's stdout: `inflight messages` count > 0 at savevm time when the test expects 0, late `Connection closed` after the test's real work completed but before the script's `quit`, etc.
+
+**The reporting contract**: after the smell test, write one short report to the user listing:
+1. Which phases ran (so they know what coverage you walked).
+2. Which logs were quiet (one line per file: "looks clean — N lines").
+3. Anything surprising, with a 5-line excerpt and the file path. Then **ask** whether to add a regression test for it, rather than silently extending the assertion suite.
+
+**Why this matters**: `rc == 0` plus the existing artifact assertions cover the headline path. They miss "qemu printed `inflight=3` instead of `inflight=0` but the snapshot still landed" or "the FW plugin warned about a stale checkpoint and recovered". Those are the things that turn into next month's "wait, when did this start happening?" — surfacing them while the run is fresh is much cheaper.
+
+**Don't bake the smell test into pytest itself.** Pytest assertions are a contract you're committing to maintain. The smell test is exploratory — anomalies first surface here, get triaged with the user, and *then* graduate into a pytest assertion if it's worth pinning.
 
 ## Common pitfalls
 

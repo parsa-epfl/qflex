@@ -9,7 +9,7 @@ Chain:
         ↓
     init-warm done  (test_04 — runs `./qflex initialize` against loaded-test)
         ↓
-    fw selected     (test_05 — runs `./qflex fw --sample-size 30` against init-warm result)
+    fw selected     (test_05 — runs `./qflex fw` against init-warm result; sample_size from YAML)
 
 Each test gates itself on the previous test's snapshot via `require_snapshot`,
 so a missing earlier step shows up as a SKIP rather than a misleading FAIL.
@@ -19,6 +19,7 @@ Same gating as the rest of the real-run suite: enabled by default, set
 test_boot_login_bootstrap.py and is gated separately by `QFLEX_INIT_TEST=1`.
 """
 import os
+import re
 
 import pytest
 
@@ -38,9 +39,18 @@ from .conftest import (
 NODE_SUB_NAMES = ("qflex_test_multi-node-0", "qflex_test_multi-node-1")
 LOADED_TEST_SNAPSHOT = "loaded-test"
 INIT_WARMED_SNAPSHOT = "init_warmed"  # hard-coded in parallel-qemu/plugins/pf_api.c
-FW_SAMPLE_SIZE = 30                   # default in qflex's `fw` command signature
-FW_LAST_SAMPLE = FW_SAMPLE_SIZE - 1   # samples are snapshot_0 .. snapshot_29
-PARTITION_COUNT = 5                   # `partition:` section in dc-multi.yaml
+REALRUN_YAML = "tests/realrun/dc-multi.yaml"
+PARTITION_COUNT = 4                   # `partition:` section in dc-multi.yaml
+
+
+def _yaml_leaf_field(cmd_name: str, field: str):
+    """Read a per-leaf field for the given phase out of the realrun YAML.
+    Single source of truth: the YAML. Tests that need to assert on a YAML
+    value (e.g. sample_size) should derive it via this helper rather than
+    re-declaring the value as a python constant."""
+    from dep_injection.builder import build_experiment_context
+    ctx = build_experiment_context(REALRUN_YAML, cmd_name=cmd_name)
+    return getattr(ctx.sub_experiments[0], field)
 
 
 pytestmark = [
@@ -53,6 +63,24 @@ pytestmark = [
 
 def _node_qcow2(mounting: str, n: int) -> str:
     return f"{mounting}/root-single-node-node{n}.qcow2"
+
+
+def _parse_kv(path: str) -> dict[str, str]:
+    """Parse a `key=value` (one-per-line) file. Tolerates blank lines and
+    leading/trailing whitespace from the serial-buffer capture (the file is
+    typically the buffer between an `echo` command and its returning prompt,
+    not a clean one-shot write)."""
+    out: dict[str, str] = {}
+    with open(path) as f:
+        for raw in f:
+            line = raw.strip()
+            if not line or "=" not in line:
+                continue
+            k, _, v = line.partition("=")
+            k, v = k.strip(), v.strip()
+            if k and " " not in k:
+                out[k] = v
+    return out
 
 
 def test_03_boot_creates_loaded_test_with_workload(dev_container):
@@ -96,6 +124,10 @@ def test_03_boot_creates_loaded_test_with_workload(dev_container):
     # PDES drain persists every node's CPU+memory into its own per-node qcow2).
     # require_snapshot would `pytest.skip` here — for a post-condition check we
     # want a hard FAIL, so call _qcow2_has_snapshot directly.
+    # One verification per phase (per the user): boot's claim is "loaded-test
+    # snapshot exists in each per-node qcow2". The file-persistence check
+    # (`testN.txt` survives savevm/loadvm) belongs to test_03b — it's the
+    # load phase that actually exercises the loadvm path.
     for n, sub in enumerate(NODE_SUB_NAMES):
         qcow2 = _node_qcow2(mounting, n)
         assert _qcow2_has_snapshot(qcow2, LOADED_TEST_SNAPSHOT), (
@@ -103,28 +135,24 @@ def test_03_boot_creates_loaded_test_with_workload(dev_container):
             f"{mounting}/experiments/{sub}/expect_log.txt + Boot.log + qemu_serial.log"
         )
 
-        # Per-node file verification — the enhanced ping scripts touch testN.txt
-        # before the network setup, then capture ls. test_03b reloads `loaded-test`
-        # and asserts the same file still appears (savevm/loadvm round-trip).
-        ls_path = f"{mounting}/experiments/{sub}/ls_after_create.txt"
-        assert os.path.exists(ls_path), (
-            f"node {n}: missing {ls_path} — ping script didn't reach the "
-            f"ls_after_create capture step"
-        )
-        with open(ls_path) as f:
-            ls_text = f.read()
-        expected = f"test{n + 1}.txt"
-        assert expected in ls_text, (
-            f"node {n}: expected {expected!r} in {ls_path}, got:\n{ls_text}"
-        )
-
 
 def test_03b_load_verifies_files_and_swaps_workload(dev_container):
-    """`./qflex load` from `loaded-test` and run load_verify_ls.exp on both
-    leaves (via the YAML's `load:` command section). Verifies that the
-    testN.txt files baked into `loaded-test` by test_03 survived the
-    savevm/loadvm round-trip — the load-side complement to test_03's
-    save-side file capture.
+    """`./qflex load` from `loaded-test` and drive
+    `loaded_test_verify_and_swap_workload.exp` on both leaves (via the YAML's
+    `load:` phase block). Verifies, by reading the script's host-visible
+    artifacts:
+
+      * test{N}.txt baked into `loaded-test` by test_03 survived the savevm/
+        loadvm round-trip (`ls_after_load.txt`).
+      * The peer-ping after loadvm hit 100/100 (`ping_summary_after_loadvm.txt`).
+      * The per-node echo server + sender loops were running before the
+        master's re-savevm (`workload_state.txt` — pids and rc==0).
+      * No cmp-detected byte corruption was logged before re-savevm
+        (`corruption_log_pre_savevm.txt` is empty / size==0).
+
+    The .exp itself is now a thin guest driver: it types commands, captures
+    artifacts, coordinates with the peer via sentinel files, and exits — every
+    "is the system OK?" check happens in this test, not inside Tcl.
     """
     mounting = dev_container
 
@@ -133,6 +161,18 @@ def test_03b_load_verifies_files_and_swaps_workload(dev_container):
         LOADED_TEST_SNAPSHOT,
         "run tests/test_chained_pipeline.py::test_03_boot_creates_loaded_test_with_workload first",
     )
+
+    # Delete prior artifacts before running so a no-op `./qflex load` (qemu
+    # died too early to write any) can't false-pass on a previous run's stale
+    # captures. Done via the container because the artifacts are root-owned.
+    rm_paths = " ".join(
+        f"/mnt/sdc/data-caching-1c/experiments/{sub}/{f}"
+        for sub in NODE_SUB_NAMES
+        for f in ("ls_after_load.txt", "ping_summary_after_loadvm.txt",
+                  "workload_state.txt", "corruption_log_pre_savevm.txt",
+                  "ok_in_last_10.txt")
+    )
+    _exec_in_container(f"rm -f {rm_paths}", timeout=30)
 
     r = _exec_in_container(
         "./qflex load -c tests/realrun/dc-multi.yaml",
@@ -145,17 +185,100 @@ def test_03b_load_verifies_files_and_swaps_workload(dev_container):
     )
 
     for n, sub in enumerate(NODE_SUB_NAMES):
-        ls_path = f"{mounting}/experiments/{sub}/ls_after_load.txt"
+        exp_folder = f"{mounting}/experiments/{sub}"
+
+        # 1) ls_after_load.txt — file persistence across savevm/loadvm.
+        ls_path = f"{exp_folder}/ls_after_load.txt"
         assert os.path.exists(ls_path), (
-            f"node {n}: missing {ls_path} — load_verify_ls.exp didn't reach "
-            f"the capture step"
+            f"node {n}: missing {ls_path} — the .exp didn't reach the ls "
+            f"capture step. Check {exp_folder}/expect_log.txt for where it died."
         )
         with open(ls_path) as f:
             ls_text = f.read()
-        expected = f"test{n + 1}.txt"
-        assert expected in ls_text, (
-            f"node {n}: expected {expected!r} in {ls_path} after savevm/loadvm "
+        expected_file = f"test{n + 1}.txt"
+        assert expected_file in ls_text, (
+            f"node {n}: expected {expected_file!r} in {ls_path} after savevm/loadvm "
             f"round-trip, got:\n{ls_text}"
+        )
+
+        # 2) ping_summary_after_loadvm.txt — peer-ping was 100/100.
+        ping_path = f"{exp_folder}/ping_summary_after_loadvm.txt"
+        assert os.path.exists(ping_path), (
+            f"node {n}: missing {ping_path} — the peer ping never returned. "
+            f"Most likely cause: qemu's serial chardev died mid-ping (peer "
+            f"qemu was killed early, or save_snapshot races); inspect "
+            f"{exp_folder}/expect_log.txt and Load.log."
+        )
+        with open(ping_path) as f:
+            ping_text = f.read()
+        m = re.search(r"(\d+)\s+packets transmitted,\s+(\d+)\s+packets? received", ping_text)
+        assert m is not None, (
+            f"node {n}: no busybox ping summary in {ping_path}. Captured:\n{ping_text}"
+        )
+        tx, rx = int(m.group(1)), int(m.group(2))
+        assert tx > 0 and tx == rx, (
+            f"node {n}: ping after loadvm dropped packets (tx={tx} rx={rx}; "
+            f"need tx>0 and tx==rx). Wire is misconfigured or the peer hadn't "
+            f"caught up. Full ping:\n{ping_text}"
+        )
+
+        # 3) workload_state.txt — echo server + sender loops alive pre-savevm.
+        state_path = f"{exp_folder}/workload_state.txt"
+        assert os.path.exists(state_path), (
+            f"node {n}: missing {state_path} — the workload-state probe never ran "
+            f"(.exp died before line ~190). Check expect_log.txt."
+        )
+        state = _parse_kv(state_path)
+        assert state.get("echo_server_rc") == "0", (
+            f"node {n}: echo server (port-listener for the integrity workload) was NOT "
+            f"running before re-savevm. Full state: {state}. Without it, init/fw will "
+            f"resume from a snapshot where the workload is dead."
+        )
+        assert state.get("sender_rc") == "0", (
+            f"node {n}: sender loop (urandom→nc→cmp) was NOT running before re-savevm. "
+            f"Full state: {state}. Same impact as above — init/fw sees an idle guest."
+        )
+        assert state.get("echo_server_pid", "").isdigit() and int(state["echo_server_pid"]) > 0, (
+            f"node {n}: echo_server_pid is missing or non-numeric in {state_path}: {state}"
+        )
+        assert state.get("sender_pid", "").isdigit() and int(state["sender_pid"]) > 0, (
+            f"node {n}: sender_pid is missing or non-numeric in {state_path}: {state}"
+        )
+        assert state.get("corruption_log_size") == "0", (
+            f"node {n}: cmp logged corruption BEFORE re-savevm "
+            f"(/tmp/corruption.log size={state.get('corruption_log_size')}). "
+            f"See {exp_folder}/corruption_log_pre_savevm.txt for the recorded mismatches."
+        )
+
+        # 4) corruption_log_pre_savevm.txt — must exist (even if empty).
+        corr_path = f"{exp_folder}/corruption_log_pre_savevm.txt"
+        assert os.path.exists(corr_path), (
+            f"node {n}: missing {corr_path} — the .exp didn't capture the corruption "
+            f"log. Suggests the script died between the workload start and the savevm step."
+        )
+
+        # 5) ok_in_last_10.txt — the LAST 10 sender iterations before savevm
+        # must all be [ok]. Initial warm-up [noreply]s during the first second
+        # (peer hasn't loadvm'd yet) are tolerated; what matters is the
+        # snapshot captures the workload running cleanly. == 10 is strict by
+        # design (per the user: "before we checkpoint... there should be no
+        # failure going on anymore").
+        ok_path = f"{exp_folder}/ok_in_last_10.txt"
+        assert os.path.exists(ok_path), (
+            f"node {n}: missing {ok_path} — settle window or tail-grep step didn't "
+            f"complete. Inspect {exp_folder}/expect_log.txt."
+        )
+        with open(ok_path) as f:
+            ok_text = f.read()
+        m = re.search(r"^\s*(\d+)\s*$", ok_text, re.MULTILINE)
+        assert m is not None, (
+            f"node {n}: couldn't parse a count from {ok_path}: {ok_text!r}"
+        )
+        ok_count = int(m.group(1))
+        assert ok_count == 10, (
+            f"node {n}: only {ok_count}/10 of the last 10 sender iterations were [ok] "
+            f"before savevm — workload was still failing right up to checkpoint. "
+            f"Inspect {exp_folder}/qemu_serial.log tail for [noreply]/[MISMATCH] lines."
         )
 
 
@@ -175,16 +298,15 @@ def test_04_init_warm_creates_init_warmed_snapshot(dev_container):
         "run tests/test_chained_pipeline.py::test_03_boot_creates_loaded_test_with_workload first",
     )
 
-    # 30 minute wall budget. The user originally suggested 20, but empirically
-    # the multi-node `init_warmed` savevm is dominated by the
-    # EXTERNAL_INCREMENTAL_BASE memory dump (writes the full guest RAM as a
-    # raw `<name>.mem/base` file per node) — ~52 GB at ~67 MB/s on this disk
-    # is ~13 minutes per node, which already eats into 20 min by itself once
-    # boot + warming + PDES drain coordination are added. 1800 s gives the
-    # finalisation steps headroom.
+    # 10 minute wall budget — per the user's "make init be able to continue
+    # for 10 minutes". Under parallel-mode init (forced by the YAML override
+    # in `initialize:` to dodge the icount/sequential deadlock — see TODO in
+    # commands/init_warm.py) the savevm path is the EXTERNAL_INCREMENTAL_BASE
+    # memory dump; if 10 min isn't enough it likely means the bug above is
+    # back, not that the budget is too tight. Bump rather than mask.
     r = _exec_in_container(
         "./qflex initialize -c tests/realrun/dc-multi.yaml",
-        timeout=1800,
+        timeout=600,
     )
     assert r.returncode == 0, (
         f"initialize from loaded-test failed (rc={r.returncode}).\n"
@@ -216,17 +338,17 @@ def test_04_init_warm_creates_init_warmed_snapshot(dev_container):
 
 def test_05_fw_creates_per_sample_snapshots(dev_container):
     """Run `./qflex fw` against the init_warmed snapshot. WormCacheQFlex
-    `mode=warm` takes `--sample-size` periodic per-sample snapshots over the
+    `mode=warm` takes `sample_size` periodic per-sample snapshots over the
     `population_seconds` window, then prints `Generate N snapshots. Quit.`
     and `std::process::exit(0)` — qemu exits naturally with rc 0.
 
-    Sample count is the default of qflex's `fw` command signature (30);
-    population is the test-base-multi.yaml `_leaf_defaults.population_seconds`
-    (1 s — overrides the dc.yaml 5 s default). Per the "no CLI flags in tests"
-    rule, both come from the YAML / signature defaults, not from a
-    `--sample-size` flag.
+    Sample count comes from the `fw._leaf_defaults.sample_size` overlay in
+    tests/realrun/dc-multi.yaml; population is the test-base-multi.yaml
+    `_leaf_defaults.population_seconds` (1 s — overrides the dc.yaml 5 s
+    default). Per the "no CLI flags in tests" rule, both come from the YAML.
     """
     mounting = dev_container
+    sample_size = _yaml_leaf_field("fw", "sample_size")
 
     # Skip cleanly if test_04 hasn't created init_warmed yet.
     require_snapshot(
@@ -236,7 +358,7 @@ def test_05_fw_creates_per_sample_snapshots(dev_container):
     )
 
     r = _exec_in_container(
-        "./qflex fw -c tests/realrun/dc-multi.yaml",
+        f"./qflex fw -c {REALRUN_YAML}",
         timeout=1800,
     )
     assert r.returncode == 0, (
@@ -245,13 +367,25 @@ def test_05_fw_creates_per_sample_snapshots(dev_container):
         f"stderr (last 2k):\n{r.stderr[-2000:]}"
     )
 
+    # Surface qemu-side errors from FunctionalWarming.err (write-lock collisions, segfaults, etc.) before checking for the success markers.
+    for sub in NODE_SUB_NAMES:
+        err_path = f"{mounting}/experiments/{sub}/FunctionalWarming.err"
+        if os.path.exists(err_path):
+            with open(err_path) as f:
+                err_content = f.read()
+            for marker in ("qemu-system-aarch64:", "Failed to", "Segmentation fault", "Aborted"):
+                assert marker not in err_content, (
+                    f"{sub} FunctionalWarming.err contains qemu-side error "
+                    f"(matched marker {marker!r}):\n{err_content[-2000:]}"
+                )
+
     # FW has a known bug where one node may skip writing the LAST checkpoint
-    # file (snapshot_29.state.zstd) even though the plugin exited cleanly.
+    # file (snapshot_<N-1>.state.zstd) even though the plugin exited cleanly.
     # The deterministic signal is the plugin's exit log line — it appears in
-    # at least one node's FunctionalWarming.log when count reaches 30 and
-    # `std::process::exit(0)` is called. We assert the log line on at least
-    # one node and the bulk presence of per-sample files (≥ N-1 of N).
-    quit_marker = f"Generate {FW_SAMPLE_SIZE} snapshots. Quit."
+    # at least one node's FunctionalWarming.log when count reaches sample_size
+    # and `std::process::exit(0)` is called. We assert the log line on at
+    # least one node and the bulk presence of per-sample files (≥ N-1 of N).
+    quit_marker = f"Generate {sample_size} snapshots. Quit."
     saw_quit_log = False
     for n, sub in enumerate(NODE_SUB_NAMES):
         log = f"{mounting}/experiments/{sub}/FunctionalWarming.log"
@@ -268,8 +402,8 @@ def test_05_fw_creates_per_sample_snapshots(dev_container):
             f for f in os.listdir(run_dir)
             if f.startswith("snapshot_") and f.endswith(".state.zstd")
         ]
-        assert len(sample_files) >= FW_SAMPLE_SIZE - 1, (
-            f"node {n} only produced {len(sample_files)} of {FW_SAMPLE_SIZE} "
+        assert len(sample_files) >= sample_size - 1, (
+            f"node {n} only produced {len(sample_files)} of {sample_size} "
             f"per-sample state files in {run_dir} — FW didn't reach the end."
         )
 
@@ -304,18 +438,15 @@ def test_06_partition_splits_samples_into_chunks(dev_container):
         )
 
     # PartitionCommand fails if any node's run/partition_0 already exists.
-    # Wipe the previous partition layout so the test is idempotent across
-    # re-runs without touching the FW snapshots themselves.
-    rm_targets = [
-        f"{mounting}/experiments/{sub}/run/partition_*"
-        for sub in NODE_SUB_NAMES
-    ]
-    rm_cmd = " && ".join(f"rm -rf {t}" for t in rm_targets)
-    rm_result = _exec_in_container(rm_cmd, timeout=60)
-    assert rm_result.returncode == 0, (
-        f"failed to clean previous partitions before test_06 "
-        f"(rc={rm_result.returncode}). stderr:\n{rm_result.stderr}"
+    # Use the qflex CLI's own cleanup so we exercise the same path a user would.
+    rm_result = _exec_in_container(
+        f"./qflex partition-cleanup -c {REALRUN_YAML}", timeout=60,
     )
+    assert rm_result.returncode == 0, (
+        f"partition-cleanup failed before test_06 (rc={rm_result.returncode}).\n"
+        f"stdout:\n{rm_result.stdout}\nstderr:\n{rm_result.stderr}"
+    )
+    print(rm_result.stdout, end="")
 
     # partition is fast (file moves only). A few minutes is generous.
     r = _exec_in_container(
@@ -365,7 +496,7 @@ def test_07_run_idx_single_sample(dev_container):
 
     r = _exec_in_container(
         "./qflex run-idx -c tests/realrun/dc-multi.yaml",
-        timeout=1800,
+        timeout=180,
     )
     assert r.returncode == 0, (
         f"run-idx (part 0, idx 0) failed (rc={r.returncode}).\n"
