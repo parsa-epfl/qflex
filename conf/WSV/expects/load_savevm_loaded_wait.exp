@@ -1,0 +1,278 @@
+#!/usr/bin/env expect
+# MULTI-NODE FOLLOWER (node_number > 0) WSV load. Loads from `booted`,
+# brings up the PDES NIC, ping-verifies the wire to master (0-drop required),
+# waits for master's server-ready sentinel, runs the faban client on the
+# serial spawn targeting 192.168.100.1, waits for `Ramp up completed`, signals
+# master, then waits for its OWN per-node `savevm log 7` (PDES drain cascade)
+# before sleeping 60s and exiting.
+#
+# Pair with conf/WSV/expects/load_savevm_loaded_master.exp on node 0.
+#
+# === IN-IMAGE WORKLOAD SCRIPT REFERENCE ======================================
+# One baked script lives in /home/qflex/ inside the alpine guest on this leaf,
+# and we REWRITE it in place before launch — see heredoc in section 6 below.
+# If you need to change anything about ./run_client.sh for this run, edit the
+# heredoc HERE, not the in-image baked file: the qcow2 owns the canonical
+# copy and a fresh loadvm wipes any guest-side edits to the baked file.
+#
+# ./run_client.sh     — REWRITTEN by heredoc in section 6 below.
+#   Baked version:
+#   #!/bin/sh
+#   docker run -it --net=host --rm --name=faban_client \
+#       -v $(pwd)/client/gen.test_server.py:/web20_benchmark/run/gen \
+#       --cpuset-cpus=1 \
+#       --entrypoint=bash \
+#       cloudsuite/web-serving:faban_client
+#   We change --cpuset-cpus=1 → --cpuset-cpus=0 because this leaf runs at
+#   -smp 1 (doubled_vcpu: false), so cpu 1 does not exist and docker would
+#   refuse the container. After the rewrite + container start we send
+#   `./run/entrypoint.sh 192.168.100.1 4 --encryption=1 ...` inside the
+#   faban container's bash — that's the actual benchmark launch, target IP
+#   is master over the PDES wire (port 8443 on Apache, whose advertised
+#   address master's load_savevm_loaded_master.exp sets to 192.168.100.1).
+# =============================================================================
+
+set timeout 900
+
+set BUDGET_INITIAL_S        10
+set BUDGET_DEFAULT_S         5
+set BUDGET_PROMPT_S         60
+set BUDGET_WORKLOAD_INIT_S 43200   ; # 12h client budget (ramp-up=120 guest-sec can be many hours wall-clock)
+set BUDGET_CHECKPOINTING_S 10800
+
+set serial_port  $env(TELNET_SERIAL_PORT)
+set monitor_port $env(TELNET_MONITOR_PORT)
+set exp_folder   $env(EXP_FOLDER)
+
+catch {file mkdir $exp_folder}
+log_file -noappend "$exp_folder/expect_log.txt"
+
+if {[info exists env(GROUP_EXP_FOLDER)]} {
+    set group_folder $env(GROUP_EXP_FOLDER)
+} else {
+    set group_folder [file dirname $exp_folder]
+}
+set wire_master_flag     "$group_folder/wsv_load_wire_master.flag"
+set wire_wait_flag       "$group_folder/wsv_load_wire_wait.flag"
+set nc_listen_ready_flag "$group_folder/wsv_load_nc_listen_ready.flag"
+set server_ready_flag    "$group_folder/wsv_load_server_ready.flag"
+set ramp_up_done_flag    "$group_folder/wsv_load_ramp_up_done.flag"
+catch {file delete -force $wire_wait_flag}
+catch {file delete -force $ramp_up_done_flag}
+
+proc connect_telnet {host port {budget_seconds 5}} {
+    global timeout
+    set saved_timeout $timeout
+    set timeout 5
+    set deadline [expr {[clock seconds] + $budget_seconds}]
+    while {[clock seconds] < $deadline} {
+        spawn telnet $host $port
+        set this_sid $spawn_id
+        set ok 0
+        expect {
+            -re "Escape character is" { set ok 1 }
+            -re "Connection refused" { }
+            timeout { }
+            eof { }
+        }
+        if {$ok} {
+            set timeout $saved_timeout
+            return $this_sid
+        }
+        catch {close -i $this_sid}
+        catch {wait -i $this_sid}
+        sleep 2
+    }
+    set timeout $saved_timeout
+    error "connect_telnet: gave up after ${budget_seconds}s polling $host:$port"
+}
+
+proc quit_qemu {monitor_port} {
+    global BUDGET_DEFAULT_S
+    if {[catch {connect_telnet 127.0.0.1 $monitor_port $BUDGET_DEFAULT_S} sid]} {
+        return
+    }
+    set timeout $BUDGET_DEFAULT_S
+    expect {
+        -i $sid
+        timeout { puts "quit_qemu: monitor didn't prompt" }
+        "(qemu) " {
+            send -i $sid "quit\r"
+            catch {expect -i $sid eof}
+        }
+    }
+}
+
+proc wait_for_file {path budget_seconds} {
+    set deadline [expr {[clock seconds] + $budget_seconds}]
+    while {[clock seconds] < $deadline} {
+        if {[file exists $path]} { return }
+        sleep 2
+    }
+    error "wait_for_file: $path never appeared within ${budget_seconds}s"
+}
+
+proc wait_for_substring {path needle budget_seconds} {
+    set deadline [expr {[clock seconds] + $budget_seconds}]
+    while {[clock seconds] < $deadline} {
+        if {[file exists $path]} {
+            set fh [open $path r]; set content [read $fh]; close $fh
+            if {[string first $needle $content] >= 0} { return }
+        }
+        sleep 2
+    }
+    error "wait_for_substring: $needle never appeared in $path within ${budget_seconds}s"
+}
+
+# --- 1. Connect serial + nudge for post-loadvm prompt -----------------------
+
+set serial_sid [connect_telnet 127.0.0.1 $serial_port $BUDGET_INITIAL_S]
+set spawn_id $serial_sid
+
+set timeout $BUDGET_PROMPT_S
+send "\r"
+expect {
+    timeout { puts "ERROR: shell prompt timed out after loadvm"; quit_qemu $monitor_port; exit 1 }
+    -re {[\$#] +}
+}
+
+sleep 10
+
+# --- 2. IP bring-up on the PDES NIC (eth0) ----------------------------------
+
+send "su\r"
+set timeout $BUDGET_PROMPT_S
+expect {
+    timeout { puts "ERROR: never reached root prompt after su"; quit_qemu $monitor_port; exit 1 }
+    -re {[Aa]uthentication failure|incorrect password} {
+        puts "ERROR: su rejected empty creds"; quit_qemu $monitor_port; exit 1
+    }
+    -re {[Ll]ogin: }    { send "\r"; exp_continue }
+    -re {[Pp]assword: } { send "\r"; exp_continue }
+    -re {# +}
+}
+send "ip link show\r";                              expect -re {# +}
+send "ip link set eth0 down\r";                     expect -re {# +}
+send "ip link set eth0 address 52:54:00:aa:bb:0a\r"; expect -re {# +}
+send "ip link set eth0 up\r";                       expect -re {# +}
+send "ip addr flush dev eth0\r"
+expect {
+    timeout { puts "ERROR: ip addr flush timed out"; quit_qemu $monitor_port; exit 1 }
+    -re {# +}
+}
+send "ip addr add 192.168.100.2/24 dev eth0\r";     expect -re {# +}
+send "ip addr show eth0\r";                         expect -re {# +}
+send "su qflex\r";                                  expect -re {\$ +}
+
+sleep 5
+
+# --- 3. Ping verify the wire to master (0-drop required) ------------------
+
+send "ping 192.168.100.1 -i 0.05 -c 10\r"
+set timeout 120
+expect {
+    timeout { puts "ERROR: ping summary didn't arrive within 120s"; quit_qemu $monitor_port; exit 1 }
+    -re {(\d+) packets transmitted, (\d+)[ ,]} {
+        set tx $expect_out(1,string); set rx $expect_out(2,string)
+        puts "follower: ping summary -> $tx transmitted, $rx received"
+        if {$tx != $rx} {
+            puts "ERROR: ping drops detected (tx=$tx rx=$rx); aborting"
+            quit_qemu $monitor_port; exit 1
+        }
+    }
+}
+set timeout $BUDGET_PROMPT_S
+expect {
+    timeout { puts "WARN: prompt didn't return after ping summary; continuing" }
+    -re {[\$#] +}
+}
+
+sleep 5
+
+# --- 4. Wire-ready handshake ------------------------------------------------
+
+if {[catch {set f [open $wire_wait_flag "w"]; close $f} err]} {
+    puts "ERROR: could not write $wire_wait_flag: $err"; quit_qemu $monitor_port; exit 1
+}
+puts "follower: wire verified; wrote $wire_wait_flag; waiting for $wire_master_flag..."
+wait_for_file $wire_master_flag $BUDGET_PROMPT_S
+
+# --- 4.5 nc data-path preflight: connect to master:8443 and send a token ----
+puts "follower: waiting for master's nc listener ($nc_listen_ready_flag)..."
+wait_for_file $nc_listen_ready_flag $BUDGET_PROMPT_S
+# -w 2 => nc closes 2s after sending instead of hanging for the server to close.
+send "echo 'Hello from VM2!' | nc -w 2 192.168.100.1 8443\r"
+set timeout $BUDGET_PROMPT_S
+expect {
+    timeout { puts "ERROR: nc send timed out"; quit_qemu $monitor_port; exit 1 }
+    -re {[\$#] +}
+}
+puts "follower: sent 'Hello from VM2!' to 192.168.100.1:8443."
+
+# --- 5. Wait for master to dispatch web_server ------------------------------
+
+puts "follower: waiting for $server_ready_flag..."
+wait_for_file $server_ready_flag $BUDGET_WORKLOAD_INIT_S
+puts "follower: master's server-ready signal received; launching faban client."
+
+# --- 6. Rewrite ./run_client.sh so --cpuset-cpus=0 (was 1) — follower is -smp 1.
+
+send "cat > ./run_client.sh <<'WRITE_CLIENT_EOF'\r"
+send "#!/bin/sh\r"
+send "\r"
+send "docker run -it --net=host --rm --name=faban_client \\\r"
+send "    -v \$(pwd)/client/gen.test_server.py:/web20_benchmark/run/gen \\\r"
+send "    --cpuset-cpus=0 \\\r"
+send "    --entrypoint=bash \\\r"
+send "    cloudsuite/web-serving:faban_client\r"
+send "WRITE_CLIENT_EOF\r"
+expect {
+    timeout { puts "ERROR: writing ./run_client.sh timed out"; quit_qemu $monitor_port; exit 1 }
+    -re {[\$#] +}
+}
+send "chmod +x ./run_client.sh\r"
+expect {
+    timeout { puts "ERROR: chmod ./run_client.sh timed out"; quit_qemu $monitor_port; exit 1 }
+    -re {[\$#] +}
+}
+sleep 5
+
+# --- 7. Run faban client on serial spawn (no tmux on follower) -------------
+
+send "./run_client.sh\r"
+set timeout $BUDGET_WORKLOAD_INIT_S
+expect {
+    timeout { puts "ERROR: faban container prompt didn't arrive"; quit_qemu $monitor_port; exit 1 }
+    -re {root@qflex:/web20_benchmark#}
+}
+puts "follower: faban container ready; dispatching entrypoint.sh..."
+
+send "./run/entrypoint.sh 192.168.100.1 4 --encryption=1 --ramp-up=120 --ramp-down=1800 --steady=86400 --oper=run --min=0 --max=0 --type=THINKTIME\r"
+# 'Ramp up completed' is a TIMER, not proof of success — faban prints it even
+# when every request fails. The real proof the client did work is
+# 'Successfully browsed Elgg'. Gate on that FIRST; do not weaken this gate.
+puts "follower: entrypoint.sh dispatched; waiting for a SUCCESSFUL client op (Successfully browsed Elgg)..."
+set timeout $BUDGET_WORKLOAD_INIT_S
+expect {
+    timeout { puts "ERROR: client never logged 'Successfully browsed Elgg' -- workload is broken (Ramp up completed alone is NOT success)"; quit_qemu $monitor_port; exit 1 }
+    -re {Successfully browsed Elgg} { puts "follower: client succeeded (browsed Elgg)" }
+}
+expect {
+    timeout { puts "ERROR: 'Ramp up completed' never arrived after a successful browse"; quit_qemu $monitor_port; exit 1 }
+    -re {Ramp up completed}
+}
+puts "follower: ramp-up complete WITH verified successful client ops; writing $ramp_up_done_flag."
+
+if {[catch {set f [open $ramp_up_done_flag "w"]; close $f} err]} {
+    puts "ERROR: could not write $ramp_up_done_flag: $err"; quit_qemu $monitor_port; exit 1
+}
+
+# --- 8. Wait for own per-node savevm log 7 + 60s settle --------------------
+
+puts "follower: waiting for own 'savevm log 7' in Load.log..."
+wait_for_substring "$exp_folder/Load.log" "savevm log 7" $BUDGET_CHECKPOINTING_S
+puts "follower: saw 'savevm log 7' — per-node savevm finalised. Sleeping 60s..."
+sleep 60
+
+quit_qemu $monitor_port
+exit 0
