@@ -23,7 +23,11 @@ def wrap_with_gdb(qemu_invocation: str, use_gdb: bool,
 
 
 class QemuCommonArgParser:
-    def __init__(self, 
+    # Parallel/PDES qemu binary (FW, load, and a phantom node from FW onward).
+    # VanillaQemuArgParser overrides it with the timing binary.
+    qemu_binary = "./qemu-system-aarch64"
+
+    def __init__(self,
                  experiment_context: ExperimentContext,
                  use_stdio: bool = True):
         self.experiment_context = experiment_context
@@ -35,6 +39,12 @@ class QemuCommonArgParser:
         self.core_coeff = 1
         if self.double_cores:
             self.core_coeff = 2
+        # Uniform all-phantom node (multi_modal=False): no real cores to double — every core is
+        # phantom, so -smp == core_count (and the worm CORE_COUNT must match). Guarded so normal
+        # and multi-fidelity runs are untouched.
+        assert not (self.double_cores and self.experiment_context.all_phantom_cores), "Error: double_cores and all_phantom_cores cannot both be true — uniform phantom nodes have no real cores to double."
+        if self.experiment_context.all_phantom_cores and not self.experiment_context.multi_modal:
+            self.core_coeff = 1
 
         self.use_stdio = use_stdio
         self.node_number = self.experiment_context.node_number
@@ -154,6 +164,16 @@ class QemuCommonArgParser:
         print(qemu_args)
         return qemu_args
 
+    def get_qemu_command(self) -> str:
+        """Full gdb-wrapped qemu invocation for this parser's binary. Polymorphic: the base
+        emits the parallel binary (used as the load-style command for a phantom node from FW
+        onward — no detail plugin), VanillaQemuArgParser emits the timing binary + args."""
+        return wrap_with_gdb(
+            f"{self.qemu_binary} {self.get_qemu_base_args()}",
+            self.experiment_context.use_gdb,
+            interactive_tmux=self.experiment_context.interactive_tmux,
+        )
+
     def quantum_args(self) -> str:
         # TODO move this to its own class
         check_period_quantum_coeff = self.simulation_context.check_period_quantum_coeff
@@ -170,6 +190,7 @@ class QemuCommonArgParser:
 
 
 class VanillaQemuArgParser(QemuCommonArgParser):
+    qemu_binary = "../vanilla-qemu-system-aarch64"
 
     def __init__(self,
                  experiment_context: ExperimentContext,
@@ -181,6 +202,9 @@ class VanillaQemuArgParser(QemuCommonArgParser):
         self.total_cycles = total_cycles
 
 
+
+    def lib_name(self) -> str:
+        return "libsemikraken" if self.double_cores else "libknottykraken"
 
     def get_load_vm(self):
         return f"""-loadvm snapshot_{self.idx},on-demand"""
@@ -199,8 +223,7 @@ class VanillaQemuArgParser(QemuCommonArgParser):
         single_step_command = f""" -singlestep -d nochain """
         log_command = f""" -D "qemu-timing.log" """
         lib_qflex_command = f""" -libqflex """
-        lib_name = "libsemikraken" if self.double_cores else "libknottykraken"
-        mode_command = f""" mode=timing,lib-path=../../lib/"{lib_name}".so,cfg-path=../../cfg/timing.cfg,cycles={self.total_cycles}:100000,debug=crit,ckpt-path=./snapshot_{self.idx}-flexus,freq={int(self.experiment_context.workload.IPC_info.machine_freq_ghz)} """
+        mode_command = f""" mode=timing,lib-path=../../lib/"{self.lib_name()}".so,cfg-path=../../cfg/timing.cfg,cycles={self.total_cycles}:100000,debug=crit,ckpt-path=./snapshot_{self.idx}-flexus,freq={int(self.experiment_context.workload.IPC_info.machine_freq_ghz)} """
 
         qemu_args = base_args + \
         single_step_command + \
@@ -210,6 +233,38 @@ class VanillaQemuArgParser(QemuCommonArgParser):
         print("="*50+"QEMU command arguments:"+"="*50)
         print(qemu_args)
         return qemu_args
+
+
+class PhantomTimingArgParser(VanillaQemuArgParser):
+    """Timing-phase parser for a fully-phantom node. Loads the per-idx snapshot with the
+    parallel binary (it supports snapvm-external `-loadvm snapshot_N,on-demand`) and parallel
+    quantum, with no Flexus — i.e. the plain parallel command (no -singlestep / -libqflex),
+    advancing at the phantom IPC. run-idx runs from `partition_<P>/`, so the parallel binary
+    is one level up."""
+    qemu_binary = "../qemu-system-aarch64"
+
+    # get_base_image_arg / get_load_vm inherited from VanillaQemuArgParser: the per-idx snapshot
+    # via snapshot=on,tmp-snapshot-name=snapshot_<idx> + -loadvm snapshot_<idx>,on-demand. The
+    # parallel binary now supports tmp-snapshot-name (ported from the timing fork's block layer),
+    # so this loads the external checkpoint into a transient overlay (base image untouched).
+
+    def quantum_args(self) -> str:
+        # run-idx runs from partition_<P>/, but core_info.csv (the per-core IPC table the RR/icount
+        # path needs) lives in run/. Point the binary at it explicitly so it doesn't depend on cwd.
+        return QemuCommonArgParser.quantum_args(self).rstrip() + ",ipns_file=../core_info.csv "
+
+    def get_qemu_base_args(self) -> str:
+        return QemuCommonArgParser.get_qemu_base_args(self)
+
+
+class PhantomUniformTimingArgParser(VanillaQemuArgParser):
+    """Uniform-path timing parser for an all-phantom node (multi_modal=False): the SAME vanilla
+    binary + libqflex + per-idx snapshot load as the master, only the Flexus target differs —
+    libphantomkraken (PhantomCPU only, all cores phantom). -smp is already un-doubled via the
+    base parser's all_phantom_cores/not multi_modal guard."""
+
+    def lib_name(self) -> str:
+        return "libphantomkraken"
         
 
 
