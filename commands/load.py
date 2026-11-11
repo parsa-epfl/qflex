@@ -14,7 +14,7 @@ class Load(SimulationCommand):
         self.experiment_context = experiment_context
         self.vanilla = vanilla
 
-    def cmd(self) -> str:
+    def cmd(self) -> str | list[str]:
         self._assert_syncs_true()
         exp = self.experiment_context
         # Path A (scripted): drop stdio so the parser emits serial-on-telnet via get_stdio().
