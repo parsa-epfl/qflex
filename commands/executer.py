@@ -51,7 +51,7 @@ class Executor(abc.ABC):
     _progress_queue = None
 
     @abc.abstractmethod
-    def cmd(self) -> str:
+    def cmd(self) -> str | list[str]:
         pass
 
     def _emit_progress(self, done: int, total: int) -> None:

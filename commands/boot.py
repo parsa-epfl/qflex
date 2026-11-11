@@ -15,7 +15,7 @@ class Boot(Executor):
         self.experiment_context = experiment_context
         self.vanilla = vanilla
 
-    def cmd(self) -> str:
+    def cmd(self) -> str | list[str]:
         if self.vanilla:
             raise NotImplementedError(
                 "Booting with vanilla QEMU is not implemented yet. This was only meant "
