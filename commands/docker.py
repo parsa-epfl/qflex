@@ -160,11 +160,11 @@ class DockerStarter(Executor):
         -v {cwd}/result.py:/home/dev/qflex/result.py \
         -v {cwd}/Makefile:/home/dev/qflex/Makefile \
         -v {cwd}/multi-node-scripts/:/home/dev/qflex/multi-node-scripts \
-        -v {cwd}/parallel-qemu/:/home/dev/qflex/parallel-qemu \
-        -v {cwd}/qemu/:/home/dev/qflex/qemu \
+        -v {cwd}/fw-qemu/:/home/dev/qflex/fw-qemu \
+        -v {cwd}/timing-qemu/:/home/dev/qflex/timing-qemu \
         -v {cwd}/qemu-pdes/:/home/dev/qflex/qemu-pdes \
         -v {cwd}/multi-node-web-search/:/home/dev/qflex/multi-node-web-search \
-        -v {cwd}/WormCacheQFlex:/home/dev/qflex/WormCacheQFlex \
+        -v {cwd}/WormCache:/home/dev/qflex/WormCache \
         -v {cwd}/clean_up.sh:/home/dev/qflex/clean_up.sh\
         -v {cwd}/multi-node-experiments:/home/dev/qflex/multi-node-experiments \
         -v {cwd}/multi-node-web-search_virtio/:/home/dev/qflex/multi-node-web-search_virtio \

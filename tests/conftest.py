@@ -368,7 +368,7 @@ def require_boot_login_snapshot(qcow2_paths: list[str]) -> None:
 
 def require_boot_login_zstd(experiment_run_dirs: list[str]) -> None:
     """Skip if `boot-login.zstd` is missing in any of the given experiment
-    `<run/>` dirs. parallel-qemu's savevm writes the actual VM state to an
+    `<run/>` dirs. fw-qemu's savevm writes the actual VM state to an
     external `<name>.zstd` next to the qemu cwd; the qcow2 internal entry is
     just a bookkeeping pointer and isn't sufficient on its own — `loadvm`
     fails with "Not a migration stream" when the data file is missing."""
@@ -473,7 +473,7 @@ def dev_container():
     use_debug = _envflag("QFLEX_REAL_RUN_DEBUG", "1")
 
     # If `qflex_test` is already running (e.g. left up by `make test-iterate`
-    # so the recompiled qemu/parallel-qemu binaries inside it are used by
+    # so the recompiled timing-qemu/fw-qemu binaries inside it are used by
     # this real-run session), REUSE it: don't tear down at start, don't tear
     # down at end. Otherwise: fresh start, fresh stop, as before.
     pre_existing = _container_running(TEST_CONTAINER_NAME)

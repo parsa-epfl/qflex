@@ -60,13 +60,13 @@ class InitWarm(SimulationCommand):
         # TODO fix bug of not being able to recompile in docker, and let it be compilable and also make this step fully compile things, one file at least is not being removed after recompilation in exp folder
         experiment_folder = self.experiment_context.get_experiment_folder_address()
         return [
-            f"cp {worm_params_address} {experiment_folder}/lib/WormCacheQFlex/src/parameter.rs",
-            f"cd {experiment_folder}/lib/WormCacheQFlex",
+            f"cp {worm_params_address} {experiment_folder}/lib/WormCache/src/parameter.rs",
+            f"cd {experiment_folder}/lib/WormCache",
             # TODO check if this needs to be debug
             "cargo build --release",
             f"cd {experiment_folder}/run",
-            f"cp {experiment_folder}/lib/WormCacheQFlex/target/release/libworm_cache.so {experiment_folder}/lib/",
-            f"cp {experiment_folder}/lib/WormCacheQFlex/target/release/checkpoint_conversion {experiment_folder}/bin/checkpoint_conversion",
+            f"cp {experiment_folder}/lib/WormCache/target/release/libworm_cache.so {experiment_folder}/lib/",
+            f"cp {experiment_folder}/lib/WormCache/target/release/checkpoint_conversion {experiment_folder}/bin/checkpoint_conversion",
             #  TODO check if all needed files are copied (check main file of replica plus necessary files declared in partition.py and result.py)
         ]
 

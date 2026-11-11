@@ -249,9 +249,9 @@ class ExperimentContext(BaseModel):
     def get_local_image_address(self) -> str:
         return self.image_address
     def get_vanila_qemu_build_folder(self) -> str:
-        return f'{self.get_experiment_folder_address()}/qemu-saved'
+        return f'{self.get_experiment_folder_address()}/timing-qemu-saved'
     def get_pflex_qemu_build_folder(self) -> str:
-        return f'{self.get_experiment_folder_address()}/parallel-qemu-saved'
+        return f'{self.get_experiment_folder_address()}/fw-qemu-saved'
     
 
     @property
@@ -374,23 +374,23 @@ class ExperimentContext(BaseModel):
 
         # check that both build/qemu-system-aarch64 exists in run folder plus efi-virtio.rom
         # link all of them
-        # TODO check if rom and bios files can be linked from parallel-qemu-saved when using qemu
+        # TODO check if rom and bios files can be linked from fw-qemu-saved when using qemu
         # TODO check why files are being turned into bz2
         
         
-        # Read the staged trees the Makefile produces. `make parallel-qemu-build`
-        # copies parallel-qemu/build/ → parallel-qemu-saved/build/ and same for
-        # qemu → qemu-saved; the docker image build is expected to run those
+        # Read the staged trees the Makefile produces. `make fw-qemu-build`
+        # copies fw-qemu/build/ → fw-qemu-saved/build/ and same for
+        # qemu → timing-qemu-saved; the docker image build is expected to run those
         # targets so both `-saved/` dirs are present in the image regardless of
         # variant (release/debug, base/worm).
         # (source, target_basename_in_run_folder)
         run_files: list[tuple[str, str]] = [
-            ("./parallel-qemu-saved/build/qemu-system-aarch64", "qemu-system-aarch64"),
-            ("./qemu-saved/build/qemu-system-aarch64", "vanilla-qemu-system-aarch64"),
+            ("./fw-qemu-saved/build/qemu-system-aarch64", "qemu-system-aarch64"),
+            ("./timing-qemu-saved/build/qemu-system-aarch64", "vanilla-qemu-system-aarch64"),
             # TODO if we ever decide to change EFI and bios, this needs to change
             ("./QEMU_EFI.fd", "QEMU_EFI.fd"),
-            ("./parallel-qemu-saved/pc-bios/efi-virtio.rom", "efi-virtio.rom"),
-            ("./parallel-qemu-saved/pc-bios/efi-e1000.rom", "efi-e1000.rom"),
+            ("./fw-qemu-saved/pc-bios/efi-virtio.rom", "efi-virtio.rom"),
+            ("./fw-qemu-saved/pc-bios/efi-e1000.rom", "efi-e1000.rom"),
             ("debug.cfg", "debug.cfg"),
         ]
         for src, basename in run_files:
@@ -405,21 +405,21 @@ class ExperimentContext(BaseModel):
                 src = f"{self.binaries_folder}/{basename}"
                 assert os.path.exists(src), f"binaries_folder has no {basename}: {src}"
                 os.system(f"cmp -s {src} {self.get_experiment_folder_address()}/run/{basename} || cp -f {src} {self.get_experiment_folder_address()}/run/{basename}")
-        # TODO turn WormCacheQFlex address into a parameter
-        # WormCacheQFlex is the FW-only plugin (not used in the timing phase), so materialise it once
+        # TODO turn WormCache address into a parameter
+        # WormCache is the FW-only plugin (not used in the timing phase), so materialise it once
         # at node level — timing partition/idx leaves don't need it and must not re-copy it per idx.
         if self._is_node_level_setup:
-            if not os.path.exists(f"./WormCacheQFlex"):
-                raise FileNotFoundError("WormCacheQFlex folder not found in the working directory.")
-            worm_dest = f"{self.get_experiment_folder_address()}/lib/WormCacheQFlex"
+            if not os.path.exists(f"./WormCache"):
+                raise FileNotFoundError("WormCache folder not found in the working directory.")
+            worm_dest = f"{self.get_experiment_folder_address()}/lib/WormCache"
             if not os.path.exists(worm_dest):
-                os.system(f"cp -r ./WormCacheQFlex {worm_dest}")
+                os.system(f"cp -r ./WormCache {worm_dest}")
             else:
                 # Refresh the plugin source each run so host edits propagate into a reused experiment
                 # folder (otherwise the components stay stale while init_warm regenerates parameter.rs,
                 # causing const mismatches). Host has no target/, so `/.` overwrites only source files
                 # and leaves the per-experiment cargo build cache (target/) intact.
-                os.system(f"cp -r ./WormCacheQFlex/. {worm_dest}/")
+                os.system(f"cp -r ./WormCache/. {worm_dest}/")
 
         # Move files to lib
         lib_files = [
@@ -512,7 +512,7 @@ class ExperimentContext(BaseModel):
                 # phantom=on makes the PDES engine seed self_ready at creation (CTRL_READY immediately, then
                 # ride the master's CTRL_CLEANUP). Set for EVERY phantom node, every phase: a phantom runs no
                 # detailed model that decides when it stops, so it announces exit-readiness right away. In the
-                # TIMING phase it then serves the whole window (libphantomkraken/parallel-qemu keeps advancing
+                # TIMING phase it then serves the whole window (libphantomkraken/fw-qemu keeps advancing
                 # until terminate). In init/FW it ALSO writes a checkpoint, but the early CTRL_READY can no
                 # longer drop it: the master's checkpoint-exit gate keys on CTRL_CKP_DONE (the post-save ACK in
                 # qemu-pdes), not ready_peers — so the master always waits for every node's savevm to finalise.

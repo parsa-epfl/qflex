@@ -7,7 +7,7 @@ serve-docs:
 build-docs:
 	mkdocs build --clean
 
-# Set QFLEX_RECOMPILE=1 to recompile qemu + parallel-qemu + flexus inside the
+# Set QFLEX_RECOMPILE=1 to recompile timing-qemu + fw-qemu + flexus inside the
 # qflex_test container before pytest runs (starts the container if needed).
 # Useful when an iteration on submodule C source needs to reach real-run tests.
 test:
@@ -34,7 +34,7 @@ ifndef TEST
 endif
 	QFLEX_REAL_RUN_TESTS=1 python -m pytest -v -s --tb=long $(TEST)
 
-# Recompile qemu/ + parallel-qemu/ inside a dedicated long-lived
+# Recompile timing-qemu/ + fw-qemu/ inside a dedicated long-lived
 # `qflex-test-iterate` container. Reuses the prebuilt -saved/ trees baked into
 # the image, so only changed files recompile — much faster than rebuilding the
 # whole docker image. Use during iteration on PDES / QEMU source.
@@ -87,11 +87,11 @@ endif
 	conan cache clean -v && \
 	conan remove -c "*"
 
-qemu-config:
+timing-qemu-config:
 ifndef MODE
-	$(error MODE is not set. Usage: make qemu-build MODE=debug|release)
+	$(error MODE is not set. Usage: make timing-qemu-build MODE=debug|release)
 endif
-	cd qemu && \
+	cd timing-qemu && \
 	./configure --target-list=aarch64-softmmu       \
 	--disable-docs                      \
 	--enable-capstone                   \
@@ -105,35 +105,35 @@ endif
 	
 # TODO this still has some config in it, move it to speed up building
 
-qemu-move-files:
-	rm -rf ./qemu-saved && \
-	mkdir -p qemu-saved && \
-	cp -r ./qemu/pc-bios ./qemu-saved/pc-bios && \
-	cp -r ./qemu/build ./qemu-saved/build
+timing-qemu-move-files:
+	rm -rf ./timing-qemu-saved && \
+	mkdir -p timing-qemu-saved && \
+	cp -r ./timing-qemu/pc-bios ./timing-qemu-saved/pc-bios && \
+	cp -r ./timing-qemu/build ./timing-qemu-saved/build
 
 
 
-qemu-ninja:
-	cd qemu && \
+timing-qemu-ninja:
+	cd timing-qemu && \
 	ninja -C build && \
 	cd .. && \
-	make qemu-move-files
+	make timing-qemu-move-files
 
-# TODO check if it can be replaced with qemu-ninja
-qemu-build:
-	make -C qemu -j && \
-	make qemu-move-files
+# TODO check if it can be replaced with timing-qemu-ninja
+timing-qemu-build:
+	make -C timing-qemu -j && \
+	make timing-qemu-move-files
 
-parallel-qemu-config:
-	cd parallel-qemu && \
+fw-qemu-config:
+	cd fw-qemu && \
 	./configure --target-list=aarch64-softmmu --disable-gtk --enable-capstone && \
 	cd ..
 
-parallel-qemu-build:
-	cd parallel-qemu && \
+fw-qemu-build:
+	cd fw-qemu && \
   	ninja -C build && \
 	cd .. && \
-	rm -rf parallel-qemu-saved  && mkdir -p parallel-qemu-saved && \
-	cp -r parallel-qemu/build parallel-qemu-saved/build && \
-	cp -r parallel-qemu/pc-bios parallel-qemu-saved/pc-bios && \
-	mv parallel-qemu-saved/build/pc-bios parallel-qemu-saved/pc-bios
+	rm -rf fw-qemu-saved  && mkdir -p fw-qemu-saved && \
+	cp -r fw-qemu/build fw-qemu-saved/build && \
+	cp -r fw-qemu/pc-bios fw-qemu-saved/pc-bios && \
+	mv fw-qemu-saved/build/pc-bios fw-qemu-saved/pc-bios
