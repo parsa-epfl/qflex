@@ -20,6 +20,8 @@ COPY ./flexus /home/dev/qflex/flexus
 
 ENV CFLAGS="$CFLAGS -Wno-error=incompatible-pointer-types -Wno-error=implicit-function-declaration -Wno-error=strict-prototypes -Wno-error=int-conversion"
 
+# bxdb: checkpoint database linked by both QEMUs (--with-bxdb) + the `bxdb` CLI copied into experiments.
+RUN make bxdb
 RUN make MODE=debug timing-qemu-config && make MODE=debug timing-qemu-build
 
 RUN make MODE=debug fw-qemu-config && make MODE=debug fw-qemu-build
@@ -33,7 +35,7 @@ RUN test -x fw-qemu-saved/build/qemu-system-aarch64 \
 # which set_up_folders() symlinks into each experiment's run/ folder. Conan does the
 # heavy lifting; build-multiple-kraken_vanilla.py wires the per-target wiring.cpp
 # variants and shells out to ./build for each.
-RUN make flexus-config && make flexus-build MODE=debug
+RUN make flexus-config && make kraken MODE=debug
 
 
 

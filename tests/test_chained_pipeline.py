@@ -327,10 +327,10 @@ def test_04_init_warm_creates_init_warmed_snapshot(dev_container):
             f"init_warmed snapshot did NOT land in {qcow2} — check "
             f"{mounting}/experiments/{sub}/InitWarm.log / InitWarm.err"
         )
-        # Incremental-base savevm produces <name>.state.zstd plus a
-        # <name>.mem/base directory next to the qemu cwd.
+        # Incremental-base savevm produces <name>.state.zstd plus the <name>.bxdb
+        # checkpoint database (and <name>.bxdb-meta) next to the qemu cwd.
         state = f"{mounting}/experiments/{sub}/run/{INIT_WARMED_SNAPSHOT}.state.zstd"
-        base = f"{mounting}/experiments/{sub}/run/{INIT_WARMED_SNAPSHOT}.mem/base"
+        base = f"{mounting}/experiments/{sub}/run/{INIT_WARMED_SNAPSHOT}.bxdb"
         assert os.path.exists(state), (
             f"expected {state} after init_warm — incremental-base state file missing"
         )
@@ -349,7 +349,7 @@ def _assert_init_warmed_landed(mounting: str):
             f"{mounting}/experiments/{sub}/InitWarm.log / InitWarm.err"
         )
         state = f"{mounting}/experiments/{sub}/run/{INIT_WARMED_SNAPSHOT}.state.zstd"
-        base = f"{mounting}/experiments/{sub}/run/{INIT_WARMED_SNAPSHOT}.mem/base"
+        base = f"{mounting}/experiments/{sub}/run/{INIT_WARMED_SNAPSHOT}.bxdb"
         assert os.path.exists(state), (
             f"node {n}: expected {state} after init_warm"
         )
@@ -403,7 +403,8 @@ def _clean_fw_snapshots_above_zero(mounting: str):
     require_snapshot still finds init_warmed intact."""
     cmd = " && ".join(
         f"rm -rf {mounting}/experiments/{sub}/run/snapshot_[1-9]*.state.zstd "
-        f"{mounting}/experiments/{sub}/run/snapshot_[1-9]*.mem"
+        f"{mounting}/experiments/{sub}/run/snapshot_[1-9]*.bxdb-meta "
+        f"{mounting}/experiments/{sub}/run/snapshot_[1-9]*.uarch"
         for sub in NODE_SUB_NAMES
     )
     _exec_in_container(cmd, timeout=60)
@@ -638,9 +639,7 @@ def test_06_partition_splits_samples_into_chunks(dev_container):
         f"stderr (last 2k):\n{r.stderr[-2000:]}"
     )
 
-    # Each node should now have partition_0 .. partition_<N-1> directories
-    # under run/, plus a run_partitions.sh at the experiment root (used by
-    # `./qflex result` later — see commands/result.py).
+    # Each node should now have partition_0 .. partition_<N-1> directories under run/.
     for sub in NODE_SUB_NAMES:
         run_dir = f"{mounting}/experiments/{sub}/run"
         for p in range(PARTITION_COUNT):
@@ -649,10 +648,6 @@ def test_06_partition_splits_samples_into_chunks(dev_container):
                 f"expected partition dir {part_dir} after partition phase "
                 f"(partition_count={PARTITION_COUNT})"
             )
-        run_partitions_sh = f"{mounting}/experiments/{sub}/run_partitions.sh"
-        assert os.path.exists(run_partitions_sh), (
-            f"expected {run_partitions_sh} after partition phase"
-        )
 
 
 def test_07_run_idx_single_sample(dev_container):

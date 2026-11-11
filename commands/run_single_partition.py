@@ -37,8 +37,8 @@ class RunSinglePartitionCommand(SequentialGroupExecutor, SimulationCommand):
 
     def _build_children(self):
         partition_folder = self.experiment_context.get_partition_folder()
-        snapshots = glob.glob("snapshot_*.loc", root_dir=partition_folder)
-        idxs = sorted(int(f.removeprefix("snapshot_").removesuffix(".loc")) for f in snapshots)
+        snapshots = glob.glob("snapshot_*.bxdb-meta", root_dir=partition_folder)
+        idxs = sorted(int(f.removeprefix("snapshot_").removesuffix(".bxdb-meta")) for f in snapshots)
         if len(idxs) == 0:
             return []
         self._idx_total = len(idxs)

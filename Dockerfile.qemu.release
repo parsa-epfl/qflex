@@ -12,6 +12,8 @@ WORKDIR /home/dev/qflex
 # TODO address the two qemu versions
 ENV CFLAGS="$CFLAGS -Wno-error=incompatible-pointer-types -Wno-error=implicit-function-declaration -Wno-error=strict-prototypes -Wno-error=int-conversion"
 
+# bxdb: checkpoint database linked by both QEMUs (--with-bxdb) + the `bxdb` CLI copied into experiments.
+RUN make bxdb
 RUN --mount=type=bind,source=./timing-qemu,target=/home/dev/qflex/timing-qemu,rw \
     --mount=type=bind,source=./qemu-pdes,target=/home/dev/qflex/qemu-pdes,rw \
     make MODE=release timing-qemu-config && make MODE=release timing-qemu-build
@@ -28,7 +30,7 @@ RUN test -x fw-qemu-saved/build/qemu-system-aarch64 \
 # into the image. Output kraken_out/ is in the layer (not the bind mount), so the
 # .so files persist and set_up_folders() can symlink them into experiments later.
 RUN --mount=type=bind,source=./flexus,target=/home/dev/qflex/flexus,rw \
-    make flexus-config && make flexus-build MODE=release
+    make flexus-config && make kraken MODE=release
 
 
 

@@ -1,4 +1,5 @@
 export PYTHONPATH := $(PWD):$(PYTHONPATH)
+.PHONY: bxdb kraken kraken-one flexus-build
 
 
 serve-docs:
@@ -60,24 +61,40 @@ flexus-config:
 	conan profile detect --force
 
 
-build-kraken:
-	python3 build-multiple-kraken_vanilla.py && \
-	rm -rf ./kraken_out&& \
-	mkdir -p ./kraken_out && \
-	cp -r out/lib/Release/* ./kraken_out && \
+# Memory controller counts the simulators are built for, covering 1 and 8 (1), 2 and 16 (2), 4 and 32 (4),
+# 48 (6) and 64 (8) cores. Must match MEMORY_CONTROLLER_POSITIONS in commands/config.py.
+KRAKEN_MEM_COUNTS ?= 1 2 4 6 8
+KRAKEN_SIMS = knottykraken semikraken phantomkraken
+# The controller count is a compile-time constant in the wiring; patch it for one build and restore the file.
+KRAKEN_WIRING_PATTERN = (FLEXUS_INSTANTIATE_COMPONENT_ARRAY\( MemoryLoopback, theMemoryCfg, theMemory, FIXED, DIVIDE, )[0-9]+ \);
+
+# Build one simulator for one memory-controller count into kraken_out/mem<MEM>/: make kraken-one SIM=knottykraken MEM=2 MODE=release
+kraken-one:
+ifndef MODE
+	$(error MODE is not set. Usage: make kraken MODE=debug|release)
+endif
+	wiring=flexus/target/$(SIM)/wiring.cpp; \
+	if grep -qE '$(KRAKEN_WIRING_PATTERN)' $$wiring; then cp $$wiring $$wiring.orig; sed -i -E 's/$(KRAKEN_WIRING_PATTERN)/\1$(MEM) );/' $$wiring; fi; \
+	conan build flexus -pr flexus/target/_profile/$(MODE) --name=$(SIM) -of ./out -b missing && \
+	conan export-pkg flexus -pr flexus/target/_profile/$(MODE) --name=$(SIM) -of ./out; rc=$$?; \
+	if [ -f $$wiring.orig ]; then mv $$wiring.orig $$wiring; fi; \
+	[ $$rc -eq 0 ] && mkdir -p kraken_out/mem$(MEM) && cp out/lib/*/lib$(SIM).so kraken_out/mem$(MEM)/
+
+# Build every simulator for every memory-controller count (qflex picks kraken_out/mem<N>/ by the experiment's core count).
+kraken:
+ifndef MODE
+	$(error MODE is not set. Usage: make kraken MODE=debug|release)
+endif
+	rm -rf ./kraken_out && \
+	for mem in $(KRAKEN_MEM_COUNTS); do for sim in $(KRAKEN_SIMS); do $(MAKE) kraken-one SIM=$$sim MEM=$$mem MODE=$(MODE) || exit 1; done; done && \
 	rm -rf out
 
-flexus-build:
-ifndef MODE
-	$(error MODE is not set. Usage: make flexus-config MODE=debug|release)
-endif
-	conan build flexus -pr flexus/target/_profile/${MODE} --name=knottykraken -of ./out -b missing && \
-	conan build flexus -pr flexus/target/_profile/${MODE} --name=semikraken -of ./out -b missing && \
-	conan build flexus -pr flexus/target/_profile/${MODE} --name=phantomkraken -of ./out -b missing && \
-	conan export-pkg flexus -pr flexus/target/_profile/${MODE} --name=knottykraken -of ./out && \
-	conan export-pkg flexus -pr flexus/target/_profile/${MODE} --name=semikraken -of ./out && \
-	conan export-pkg flexus -pr flexus/target/_profile/${MODE} --name=phantomkraken -of ./out && \
-	make build-kraken
+# Kept as the name the docs use; builds the per-memory-controller variants.
+flexus-build: kraken
+
+# bxdb: the Rust checkpoint database linked by both QEMUs (--with-bxdb) and the `bxdb` CLI qflex copies into experiments.
+bxdb:
+	cargo build --manifest-path bxdb/Cargo.toml -p bxdb-core -p bxdb-util --release
 
 flexus-clean-build:
 ifndef MODE
@@ -95,6 +112,9 @@ endif
 	./configure --target-list=aarch64-softmmu       \
 	--disable-docs                      \
 	--enable-capstone                   \
+	--enable-zstd                       \
+	--disable-werror                    \
+	--with-bxdb=$(PWD)/bxdb             \
 	--enable-slirp                      \
 	--enable-libqflex                   \
 	--enable-snapvm-external            \
@@ -126,7 +146,7 @@ timing-qemu-build:
 
 fw-qemu-config:
 	cd fw-qemu && \
-	./configure --target-list=aarch64-softmmu --disable-gtk --enable-capstone && \
+	./configure --target-list=aarch64-softmmu --disable-gtk --enable-capstone --enable-zstd --disable-werror --with-bxdb=$(PWD)/bxdb && \
 	cd ..
 
 fw-qemu-build:

@@ -7,16 +7,17 @@ import glob
 
 '''
 How this program works:
-1. Scan the snapshot_*.zstd file under the current folder, and get the count.
+1. Scan the snapshot_*.bxdb-meta files under the current folder, and get the count.
 2. Calculate the number of files that each partition should have.
 3. Create a folder for each partition.
 4. Move the snapshot files to the corresponding partition folder.
-5. Create symbolic links for the necessary bindary files in the current folder.
+5. Create symbolic links for the necessary binary files in the current folder.
 6. Copy the starting_script to each partition folder.
+The partitions are then run by `./qflex run-partition` (one RunIdxCommand per snapshot).
 '''
 
-# A fully-phantom node has normal qemu checkpoints only (no worm .uarch / .mem / Flexus
-# configs); --phantom tells us to skip those when moving snapshots and linking binaries.
+# A fully-phantom node has normal qemu checkpoints only (no worm .uarch / Flexus configs); --phantom
+# tells us to skip those when moving snapshots and linking binaries.
 PHANTOM = '--phantom' in sys.argv
 positional = [a for a in sys.argv[1:] if a != '--phantom']
 
@@ -38,7 +39,7 @@ os.chdir("./run")
 # Scan the snapshot files
 snapshot_files = []
 for file in os.listdir('.'):
-    if file.startswith('snapshot_') and file.endswith('.loc'):
+    if file.startswith('snapshot_') and file.endswith('.bxdb-meta'):
         snapshot_files.append(file)
 
 if snapshot_files:   # no FW snapshots (full-timing mode): keep the requested count, folders get links only
@@ -52,10 +53,9 @@ for p in range(PARTITION_COUNT):
 for snapshot_idx in range(len(snapshot_files)):
     partition_idx = snapshot_idx // (math.ceil(len(snapshot_files) / PARTITION_COUNT))
 
-    # Move the file
     os.rename(
-        f"snapshot_{snapshot_idx}.loc",
-        f"partition_{partition_idx}/snapshot_{snapshot_idx}.loc"
+        f"snapshot_{snapshot_idx}.bxdb-meta",
+        f"partition_{partition_idx}/snapshot_{snapshot_idx}.bxdb-meta"
     )
 
     os.rename(
@@ -84,30 +84,27 @@ qcow2_files = glob.glob("root*.qcow2")
 assert len(qcow2_files) == 1, "There should be exactly one qcow2 file in the current folder."
 qcow2_file_name = qcow2_files[0]
 
+# The bxdb database holds the memory of every checkpoint (named after the base snapshot, e.g. init_warmed.bxdb);
+# every partition links it, and -loadvm ...,on-demand reads the pages through it.
+db_folder_name = glob.glob("*.bxdb")
+assert len(db_folder_name) == 1, "There should be exactly one bxdb database directory in the current folder."
+db_folder_name = db_folder_name[0]
+base_snapshot = db_folder_name.removesuffix(".bxdb")
+
 # Create symbolic links for the necessary binary files in the current folder. A fully-phantom
-# node carries only the qemu boot files + its own checkpoints; it has no worm memory
-# checkpoint or Flexus configs (and won't run Flexus), so skip those.
+# node carries only the qemu boot files + its own checkpoints; it has no Flexus configs (and
+# won't run Flexus), so skip those. It does need core_info.csv (per-core IPNS, the parallel
+# binary's PWQ time source) — symlinked so it tracks run/core_info.csv.
 if PHANTOM:
-    # The per-idx snapshots are incremental deltas over the base memory image (<base>.mem);
-    # on-demand load reads <base>.mem/base, so a phantom node needs the *.mem too (it has no
-    # .uarch / Flexus configs — it runs no Flexus). It does need core_info.csv (per-core IPNS,
-    # the parallel binary's PWQ time source) — symlinked so it tracks run/core_info.csv.
-    mem_folder_name = glob.glob("*.mem")
-    assert len(mem_folder_name) == 1, "There should be exactly one memory checkpoint file in the current folder."
-    mem_folder_name = mem_folder_name[0]
     NECESSARY_BINARY_FILES = [
         "QEMU_EFI.fd",
         qcow2_file_name,
         "efi-e1000.rom",
         "efi-virtio.rom",
         "core_info.csv",
-        mem_folder_name,
+        db_folder_name,
     ]
 else:
-    # find the incremental memory checkpoint file in the current folder. It should be named as "*.mem"
-    mem_folder_name = glob.glob("*.mem")
-    assert len(mem_folder_name) == 1, "There should be exactly one memory checkpoint file in the current folder."
-    mem_folder_name = mem_folder_name[0]
     NECESSARY_BINARY_FILES = [
         "QEMU_EFI.fd",
         qcow2_file_name,
@@ -117,9 +114,10 @@ else:
         "../bin/checkpoint_conversion",
         "efi-e1000.rom",
         "efi-virtio.rom",
-        mem_folder_name,
-        mem_folder_name.removesuffix(".mem") + ".uarch",        # full-timing converts the base snapshot's uarch state
-        mem_folder_name.removesuffix(".mem") + ".state.zstd",   # ...and -loadvm's it (device state next to the .mem)
+        db_folder_name,
+        base_snapshot + ".bxdb-meta",     # full-timing -loadvm's the base snapshot itself...
+        base_snapshot + ".uarch",         # ...converts its uarch state...
+        base_snapshot + ".state.zstd",    # ...and reads its device state
     ]
 
 for p in range(PARTITION_COUNT):
@@ -140,15 +138,3 @@ for p in range(PARTITION_COUNT):
     folder_list.append(f"run/partition_{p}")
 
 print(f"Created {' '.join(folder_list)}.")
-
-cwd_basename = os.path.basename(os.path.dirname(os.getcwd()))
-
-with open('../run_partitions.sh', 'w') as f:
-    f.write("#!/bin/bash\n")
-    # generate the script list.
-    f.write("folders=(" + " ".join(folder_list) + ")\n")
-    # use xarg to parallel run the scripts.
-    f.write("printf '%s\\n' \"${folders[@]}\" | xargs -n 1 -P " + str(PARTITION_COUNT) + " -I {} bash -c \"cd {}; ./run_flexus.sh $1 $2 > log 2> err;\"\n")
-
-
-os.system("chmod +x ../run_partitions.sh")

@@ -12,6 +12,49 @@ from .workload import Workload, CoreGroup, create_workload
 from .nic import NicLink
 from .prebuilt import get_prebuilt_folder, load_prebuilt_config, parse_memory_gb
 
+# Memory controller locations (mesh node ids) per supported core count. Flexus and WormCache lay the cores out
+# as a mesh numbered row by row: 2 cores 1x2, 4 cores 2x2, 8 cores 2x4, 16 cores 4x4, 32 cores 4x8, 48 cores 8x6
+# and 64 cores 8x8 (rows x columns). Up to 4 cores every core has a controller; from 16 cores on there is one
+# per 8 cores, in pairs on the left and right edges. Flexus is compiled for a fixed controller count:
+# `make kraken` builds a variant per count into kraken_out/mem<N>/ (must match KRAKEN_MEM_COUNTS in the Makefile).
+MEMORY_CONTROLLER_POSITIONS = {
+    1: "0",
+    2: "0,1",
+    4: "0,1,2,3",
+    8: "0",
+    16: "8,15",
+    32: "8,15,24,31",
+    48: "6,11,24,29,36,41",
+    64: "8,15,24,31,32,39,48,55",
+}
+# Where `make kraken` puts the Flexus simulators (the Docker image keeps them in /home/dev/qflex/kraken_out).
+KRAKEN_FOLDERS = ["./kraken_out", "/home/dev/qflex/kraken_out"]
+KRAKEN_LIBS = ["libknottykraken.so", "libsemikraken.so", "libphantomkraken.so"]
+
+# Files copied into each experiment's run folder: name in run/ -> (candidate sources, recipe that builds them).
+# The Docker image keeps the QEMU builds in ./*-qemu-saved/ (the QEMU sources are not part of the image),
+# while a native build leaves them in the submodules; the first existing candidate is used.
+RUN_FILES = {
+    "qemu-system-aarch64": (["./fw-qemu-saved/build/qemu-system-aarch64", "./fw-qemu/build/qemu-system-aarch64"], "make fw-qemu-build"),
+    "vanilla-qemu-system-aarch64": (["./timing-qemu-saved/build/qemu-system-aarch64", "./timing-qemu/build/qemu-system-aarch64"], "make timing-qemu-build MODE=release"),
+    "efi-virtio.rom": (["./fw-qemu-saved/pc-bios/efi-virtio.rom", "./fw-qemu/pc-bios/efi-virtio.rom"], "git submodule update --init fw-qemu"),
+    "efi-e1000.rom": (["./fw-qemu-saved/pc-bios/efi-e1000.rom", "./fw-qemu/pc-bios/efi-e1000.rom"], "git submodule update --init fw-qemu"),
+    "qemu-img": (["./fw-qemu-saved/build/qemu-img", "./fw-qemu/build/qemu-img"], "make fw-qemu-build"),
+    "QEMU_EFI.fd": (["./QEMU_EFI.fd"], "git checkout QEMU_EFI.fd"),
+    "debug.cfg": (["./debug.cfg"], "git checkout debug.cfg"),
+}
+# bxdb CLI (built by `make bxdb`): indexes the checkpoint database before the timing runs, purges it on partition-cleanup.
+BXDB_CLI = "./bxdb/target/release/bxdb"
+
+
+def find_run_file(name: str) -> str:
+    """Returns the first existing source of RUN_FILES[name], or raises with the recipe that builds it."""
+    candidates, recipe = RUN_FILES[name]
+    for candidate in candidates:
+        if os.path.exists(candidate):
+            return candidate
+    raise FileNotFoundError(f"Error: {name} not found (looked for {', '.join(candidates)}). Get it with `{recipe}`.")
+
 # TODO double check all the parameters and their descriptions
 # TODO check all the variables to match with the variables in templates
 # For anyone checking this with old scripts, all worklaod, and core information is combined into the cli, as it's part of the CLI paramers now
@@ -72,18 +115,10 @@ def create_simulation_context(
     machine_freq_ghz: float=2.0,
 ) -> SimulationContext:
     l2_way = 16
-    if core_count == 64:
-        memory_controller_count = 8
-        memory_controller_positions = "8,15,24,31,32,40,47,56"
-    elif core_count == 16:
-        memory_controller_count = 2
-        memory_controller_positions = "8,15"
-    # TODO check the memory for 8 and the other values
-    elif core_count <= 8:
-        memory_controller_count = 1
-        memory_controller_positions = "0"
-    else:
-        raise ValueError("Unsupported core count")
+    if core_count not in MEMORY_CONTROLLER_POSITIONS:
+        raise ValueError(f"Unsupported core count {core_count}. Supported: {', '.join(map(str, MEMORY_CONTROLLER_POSITIONS))}.")
+    memory_controller_positions = MEMORY_CONTROLLER_POSITIONS[core_count]
+    memory_controller_count = len(memory_controller_positions.split(","))
 
     network = get_qemu_nic_option(network)
     return SimulationContext(
@@ -446,10 +481,18 @@ class ExperimentContext(BaseModel):
             os.system(f"rm -f {self.get_experiment_folder_address()}/run/{self.image_name}")
             os.symlink(self.get_local_image_address(), f"{self.get_experiment_folder_address()}/run/{self.image_name}")
 
+        # Find the built files first, so a missing build fails before anything is copied.
+        run_files = {name: find_run_file(name) for name in RUN_FILES}
+        if not os.path.exists(BXDB_CLI):
+            raise FileNotFoundError(f"Error: bxdb CLI not found at {BXDB_CLI}. Build it with `make bxdb`.")
+        kraken_folder = self.get_kraken_folder()
+
         root_sls = [
            "partition.py",
            "result.py",
            "collect.py",
+           "training_model.py",
+           "training_by_asid.py",
            "result_new.py"
         ]
         for file in root_sls:
@@ -469,20 +512,12 @@ class ExperimentContext(BaseModel):
         # targets so both `-saved/` dirs are present in the image regardless of
         # variant (release/debug, base/worm).
         # (source, target_basename_in_run_folder)
-        run_files: list[tuple[str, str]] = [
-            ("./fw-qemu-saved/build/qemu-system-aarch64", "qemu-system-aarch64"),
-            ("./timing-qemu-saved/build/qemu-system-aarch64", "vanilla-qemu-system-aarch64"),
-            # TODO if we ever decide to change EFI and bios, this needs to change
-            ("./QEMU_EFI.fd", "QEMU_EFI.fd"),
-            ("./fw-qemu-saved/pc-bios/efi-virtio.rom", "efi-virtio.rom"),
-            ("./fw-qemu-saved/pc-bios/efi-e1000.rom", "efi-e1000.rom"),
-            ("debug.cfg", "debug.cfg"),
-        ]
-        for src, basename in run_files:
+        for basename, src in run_files.items():
             link_address = f"{self.get_experiment_folder_address()}/run/{basename}"
             print(f"copying {src} to {link_address}...")
             # TODO add checks for when cp fails
             os.system(f"cp -u {src} {link_address}")
+        os.system(f"cp -u {BXDB_CLI} {self.get_experiment_folder_address()}/bin/bxdb")
         # Explicit binary set wins regardless of mtime, but only when it differs: rewriting a binary that
         # parallel partitions are executing gives them ETXTBSY. A missing file must fail here, not fall back.
         if self.binaries_folder:
@@ -506,19 +541,20 @@ class ExperimentContext(BaseModel):
                 # and leaves the per-experiment cargo build cache (target/) intact.
                 os.system(f"cp -r ./WormCache/. {worm_dest}/")
 
-        # Move files to lib
-        lib_files = [
-            "libknottykraken.so",
-            "libsemikraken.so",
-            "libphantomkraken.so"
-        ]
-        for f in lib_files:
-            if not os.path.exists(f"/home/dev/qflex/kraken_out/{f}"):
-                raise FileNotFoundError(f"Error: {f} not found in ./home/dev/qflex/kraken_out/")
+        # Copy the Flexus simulators built for the experiment's memory controller count to lib.
+        for f in KRAKEN_LIBS:
             # cp -u: refresh when kraken_out has a newer build so a rebuilt lib reaches a REUSED
             # experiment (the old `if not exists` only copied once, leaving a stale .so). -u skips the
             # copy when unchanged — these libs are ~200 MB, so don't re-copy needlessly.
-            os.system(f"cp -u /home/dev/qflex/kraken_out/{f} {self.get_experiment_folder_address()}/lib/{f}")
+            os.system(f"cp -u {kraken_folder}/{f} {self.get_experiment_folder_address()}/lib/{f}")
+
+    def get_kraken_folder(self) -> str:
+        """Folder with the Flexus simulators compiled for this experiment's memory controller count."""
+        variant = f"mem{self.simulation_context.mem_controller_count}"
+        for folder in KRAKEN_FOLDERS:
+            if all(os.path.exists(f"{folder}/{variant}/{lib}") for lib in KRAKEN_LIBS):
+                return os.path.abspath(f"{folder}/{variant}")
+        raise FileNotFoundError(f"Error: no Flexus simulators ({', '.join(KRAKEN_LIBS)}) for {self.simulation_context.mem_controller_count} memory controllers ({variant}) in {' or '.join(KRAKEN_FOLDERS)}. Build them with `make kraken MODE=release`.")
 
         
     def shm_clean_up(self):

@@ -1,9 +1,37 @@
 import glob
+import os
+import subprocess
 
 from .executer import SimulationCommand, _is_dry_run
 from .config import ExperimentContext, clone_experiment_context
 from .run_single_partition import RunSinglePartitionCommand
 from .run_progress import progress_channel, node_spec
+
+
+CAP_SYS_PTRACE = 19
+
+
+def userfaultfd_problem() -> str | None:
+    """
+    Why the timing runs cannot create a userfaultfd, or None. They load each checkpoint with
+    `-loadvm snapshot_<n>,on-demand`, which fetches the guest memory on page faults through a userfaultfd;
+    without one, QEMU stops on an assertion (on_demand_uffd_fd >= 0).
+    """
+    if os.geteuid() == 0 or os.access("/dev/userfaultfd", os.R_OK | os.W_OK):
+        return None
+    try:
+        with open("/proc/sys/vm/unprivileged_userfaultfd") as f:
+            if f.read().strip() == "1":
+                return None
+        with open("/proc/self/status") as f:
+            capabilities = next(int(line.split()[1], 16) for line in f if line.startswith("CapEff:"))
+        if capabilities & (1 << CAP_SYS_PTRACE):
+            return None
+    except (OSError, StopIteration):
+        return None  # cannot tell; let QEMU try
+    return ("Error: the timing runs need userfaultfd (on-demand loading of the checkpoints), which this user cannot create. "
+            "Allow it with `sudo sysctl -w vm.unprivileged_userfaultfd=1` (add `vm.unprivileged_userfaultfd = 1` to "
+            "/etc/sysctl.d/99-userfaultfd.conf to keep it after a reboot), or give your user access to /dev/userfaultfd.")
 
 
 class RunPartitionCommand(SimulationCommand):
@@ -59,6 +87,7 @@ class RunPartitionCommand(SimulationCommand):
             if _is_dry_run(dry_run):
                 self._print_node_handshake_dry_run(exp, sentinel_dir)
             else:
+                self._prepare_timing_node(exp)
                 self._wait_for_sentinels(sentinel_dir)
                 self._touch_sentinel(sentinel_dir, "started")
 
@@ -97,6 +126,19 @@ class RunPartitionCommand(SimulationCommand):
                              sentinel_dir=sentinel_dir,
                              log_path=log_path,
                              err_path=err_path)
+
+    def _prepare_timing_node(self, exp: ExperimentContext) -> None:
+        """Real-run prerequisites of this node's timing runs: a usable userfaultfd (on-demand checkpoint loading)
+        and the B-tree index of the checkpoint database. Functional warming appends checkpoints to the bxdb log
+        (chunks.log); the index (index.bxdb) lets the timing runs look pages up directly. Rebuilt every time."""
+        problem = userfaultfd_problem()
+        if problem:
+            raise RuntimeError(problem)
+        run = f"{exp.get_experiment_folder_address()}/run"
+        dbs = glob.glob(f"{run}/*.bxdb")
+        if len(dbs) != 1:
+            raise RuntimeError(f"run-partition: expected exactly one bxdb database in {run}, found: {dbs}")
+        subprocess.run(["../bin/bxdb", "convert", "to-btree", os.path.basename(dbs[0])], cwd=run, check=True)
 
     def _print_node_handshake_dry_run(self, exp: ExperimentContext,
                                       sentinel_dir: str) -> None:

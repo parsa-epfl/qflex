@@ -250,7 +250,7 @@ def mock_working_folder(tmp_path):
             pf = f"{exp_folder}/run/partition_{p}"
             os.makedirs(pf, exist_ok=True)
             for idx in (0, 1):
-                open(f"{pf}/snapshot_{idx}.loc", "w").close()
+                open(f"{pf}/snapshot_{idx}.bxdb-meta", "w").close()
 
     return mf
 
