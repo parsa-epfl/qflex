@@ -1,6 +1,30 @@
+import glob
 import os
 from commands import Executor
 from .config import ExperimentContext
+
+# Files of one checkpoint, as written by functional warming and moved into a partition by partition.py.
+CHECKPOINT_GLOBS = ["snapshot_*.bxdb-meta", "snapshot_*.state.zstd", "snapshot_*.uarch", "snapshot_*_in_flight.json"]
+
+
+def running_partition_pids(experiment_folder: str) -> list[int]:
+    """Processes working in a partition of the experiment (a timing run in progress)."""
+    partitions = os.path.realpath(f"{experiment_folder}/run") + "/partition_"
+    pids = []
+    for proc in glob.glob("/proc/[0-9]*"):
+        try:
+            if os.readlink(f"{proc}/cwd").startswith(partitions):
+                pids.append(int(os.path.basename(proc)))
+        except OSError:  # the process ended, or belongs to another user
+            pass
+    return pids
+
+
+def check_no_partition_running(experiment_folder: str):
+    pids = running_partition_pids(experiment_folder)
+    if pids:
+        raise RuntimeError(f"Error: partitions of {experiment_folder} are still running (pids {' '.join(map(str, pids))}). Stop run-partition first.")
+
 
 class PartitionCommand(Executor):
 
@@ -17,8 +41,13 @@ class PartitionCommand(Executor):
         return self.experiment_context.get_experiment_folder_address()
 
     def clean_partition_command(self):
-        return f"""rm -rf {self.experiment_folder}/run/partition_* && \
-        rm -f {self.experiment_folder}/mem/[0-9]*
+        # Besides the partitions and checkpoint files, reset the bxdb database for the next functional warming:
+        # drop the B-tree index built by run-partition (with it, bxdb would open the database in B-tree mode
+        # instead of appending to chunks.log), then purge every snapshot after the base one (id 0).
+        run = f"{self.experiment_folder}/run"
+        return f"""rm -rf {run}/partition_* {run}/snapshot_*.bxdb-meta {run}/snapshot_*.state.zstd {run}/snapshot_*.uarch {run}/snapshot_*_in_flight.json && \
+        rm -f {run}/*.bxdb/index.bxdb && \
+        for db in {run}/*.bxdb; do if [ -f "$db/chunks.log" ]; then {self.experiment_folder}/bin/bxdb purge 0 "$db"; fi; done
         """
 
     def cmd(self) -> str:
@@ -37,9 +66,8 @@ class PartitionCommand(Executor):
             print("Error: Partitions already exist. Please remove all existing partitions before creating new ones (and rerun fw).")
             print("If you want to remove previous partitions, you can run the following:")
             print(f"{self.clean_partition_command()}")
-            print("If you'd rather just unpartition you can run:")
-            print(f"mv {self.experiment_folder}/run/partition_*/snapshot_* {self.experiment_folder}/run")
-            print(f"rm -rf {self.experiment_folder}/run/partition_*")
+            print("If you'd rather just unpartition (keep the checkpoints, e.g. to partition them differently), run:")
+            print("./qflex unpartition -c <yaml>")
             raise FileExistsError("Partitions already exist.")
         # A multi-fidelity phantom node has plain qemu checkpoints only (no worm .uarch / .mem /
         # Flexus configs), so tell partition.py to skip those. The uniform phantom node keeps the
@@ -59,6 +87,7 @@ class CleanPartitionCommand(PartitionCommand):
         self.experiment_context = experiment_context
 
     def cmd(self):
+        check_no_partition_running(self.experiment_folder)
         return [
             f"echo running '{self.clean_partition_command()}'",
             self.clean_partition_command(),
@@ -72,10 +101,14 @@ class UnPartitionCommand(PartitionCommand):
         self.experiment_context = experiment_context
 
     def cmd(self):
+        check_no_partition_running(self.experiment_folder)
+        run = f"{self.experiment_folder}/run"
+        # Only the checkpoint files move back (the partitions' links and results are dropped with the folders).
+        moves = " ".join(f"{run}/partition_*/{g}" for g in CHECKPOINT_GLOBS)
         return [
-            f"echo running 'mv {self.experiment_folder}/run/partition_*/snapshot_* {self.experiment_folder}/run'",
-            f"mv {self.experiment_folder}/run/partition_*/snapshot_* {self.experiment_folder}/run",
-            f"echo running 'rm -rf {self.experiment_folder}/run/partition_*'",
-            f"rm -rf {self.experiment_folder}/run/partition_*",
+            f"echo running 'mv {moves} {run}'",
+            f"for f in {moves}; do [ -e \"$f\" ] && mv \"$f\" {run}/; done",
+            f"echo running 'rm -rf {run}/partition_*'",
+            f"rm -rf {run}/partition_*",
             "echo unpartitioned successfully",
         ]

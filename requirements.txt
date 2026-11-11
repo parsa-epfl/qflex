@@ -11,3 +11,4 @@ pytest
 libtmux
 plotille
 tqdm
+scipy

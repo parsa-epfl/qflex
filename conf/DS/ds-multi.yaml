@@ -38,7 +38,6 @@ components:
     wait_for_nodes: [0]
     all_phantom_cores: true
     multi_modal: false
-    phantom_cpu_ipc: 4
     image_name: root-multi-node-1.qcow2
 
 # Boot relaxes the wire (high latency, sync off); other phases keep the per-leaf

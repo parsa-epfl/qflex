@@ -1,7 +1,7 @@
 """
 In-container compile driver — NOT a pytest test.
 
-Recompiles `qemu/` + `parallel-qemu/` (and optionally `flexus/`) inside the
+Recompiles `timing-qemu/` + `fw-qemu/` (and optionally `flexus/`) inside the
 long-lived `qflex_test` container shared with the real-run tests
 (TEST_CONTAINER_NAME from tests/conftest.py). The container reuses the
 prebuilt `-saved/` trees baked into the image, so each invocation only
@@ -14,9 +14,9 @@ pre-existing `qflex_test` and reuses it instead of tearing it down.
 
 Invoke via either Makefile target:
 
-* `make test-iterate` → `python -m tests.container_compiler` (qemu + parallel-qemu).
+* `make test-iterate` → `python -m tests.container_compiler` (timing-qemu + fw-qemu).
 * `make test QFLEX_RECOMPILE=1` → `python -m tests.container_compiler --include-flexus`
-  (qemu + parallel-qemu + flexus + kraken libs) before the pytest run.
+  (timing-qemu + fw-qemu + flexus + kraken libs) before the pytest run.
 
 Claude must NEVER invoke this autonomously — it is intended for the user to
 trigger when iterating on phase-1 code changes between real-run runs.
@@ -53,10 +53,10 @@ def compile_in_container(*, include_flexus: bool) -> None:
         )
 
     parts = [
-        f"make qemu-config MODE={MODE}",
-        f"make qemu-build MODE={MODE}",
-        "make parallel-qemu-config",
-        "make parallel-qemu-build",
+        f"make timing-qemu-config MODE={MODE}",
+        f"make timing-qemu-build MODE={MODE}",
+        "make fw-qemu-config",
+        "make fw-qemu-build",
     ]
     if include_flexus:
         parts += [

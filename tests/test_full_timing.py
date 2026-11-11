@@ -8,13 +8,13 @@ import shutil
 from .conftest import capture_dry_run_stdout, parse_dry_run_blocks
 
 
-def test_full_timing_two_nodes(multi_context_for_phase, mock_mounting_folder):
+def test_full_timing_two_nodes(multi_context_for_phase, mock_working_folder):
     from commands.full_timing import FullTimingCommand
     from commands.config import clone_experiment_context
 
     # The fixture pre-creates partitions for the run-* tests; full-timing's `partition 1` refuses if they exist.
     for sub_name in ("data-caching-comparison-node-0", "data-caching-comparison-node-1"):
-        run = f"{mock_mounting_folder}/experiments/{sub_name}/run"
+        run = f"{mock_working_folder}/experiments/{sub_name}/run"
         for p in os.listdir(run):
             if p.startswith("partition_"):
                 shutil.rmtree(f"{run}/{p}")
@@ -50,6 +50,6 @@ def test_full_timing_two_nodes(multi_context_for_phase, mock_mounting_folder):
 
 def test_full_timing_cycles_default_is_population(multi_context_for_phase):
     sub = multi_context_for_phase("run_idx").sub_experiments[0]
-    expected = int(sub.workload.population * sub.workload.IPC_info.machine_freq_ghz) + 1
+    expected = int(sub.workload.population * sub.simulation_context.machine_freq_ghz) + 1
     assert sub.full_timing_total_cycles() == expected
     assert sub.model_copy(update={"full_timing_cycles": 123}).full_timing_total_cycles() == 124

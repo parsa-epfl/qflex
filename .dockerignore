@@ -14,10 +14,10 @@ include flexus/.gitignore
 include timing-qemu/.gitignore
 
 out/
-qemu-saved/
-parallel-qemu-saved/
-qemu/build/
-parallel-qemu/build/
+timing-qemu-saved/
+fw-qemu-saved/
+timing-qemu/build/
+fw-qemu/build/
 Dockerfile
 images/
 .github/

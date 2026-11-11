@@ -11,13 +11,13 @@ from .conftest import (
 )
 
 
-def test_partition_two_nodes(multi_context, mock_mounting_folder):
+def test_partition_two_nodes(multi_context, mock_working_folder):
     """PartitionCommand wraps each node's partition-creation script. We have to
     remove the pre-existing partition_* dirs first so PartitionCommand doesn't bail
     with 'partitions already exist' (the fixture creates them for the run-* tests;
     they don't belong here)."""
     for sub_name in ("data-caching-comparison-node-0", "data-caching-comparison-node-1"):
-        run = f"{mock_mounting_folder}/experiments/{sub_name}/run"
+        run = f"{mock_working_folder}/experiments/{sub_name}/run"
         for p in os.listdir(run):
             if p.startswith("partition_"):
                 shutil.rmtree(f"{run}/{p}")

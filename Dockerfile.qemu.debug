@@ -10,9 +10,9 @@ WORKDIR /home/dev/qflex
 
 # TODO add a check later to make sure qflex folder it self is never mounted, as we need the binaries, or change where they are craeted
 # TODO address the two qemu versions
-COPY ./qemu /home/dev/qflex/qemu
-COPY ./parallel-qemu /home/dev/qflex/parallel-qemu
-# Shared PDES source consumed by both qemu and parallel-qemu via
+COPY ./timing-qemu /home/dev/qflex/timing-qemu
+COPY ./fw-qemu /home/dev/qflex/fw-qemu
+# Shared PDES source consumed by both timing-qemu and fw-qemu via
 # ../../qemu-pdes/{net,include} in their meson.build files.
 COPY ./qemu-pdes /home/dev/qflex/qemu-pdes
 COPY ./flexus /home/dev/qflex/flexus
@@ -20,20 +20,23 @@ COPY ./flexus /home/dev/qflex/flexus
 
 ENV CFLAGS="$CFLAGS -Wno-error=incompatible-pointer-types -Wno-error=implicit-function-declaration -Wno-error=strict-prototypes -Wno-error=int-conversion"
 
-RUN make MODE=debug qemu-config && make MODE=debug qemu-build
+# bxdb: checkpoint database linked by both QEMUs (--with-bxdb) + the `bxdb` CLI copied into experiments.
+RUN make bxdb
+RUN make MODE=debug timing-qemu-config && make MODE=debug timing-qemu-build
 
-RUN make MODE=debug parallel-qemu-config && make MODE=debug parallel-qemu-build
+RUN make MODE=debug fw-qemu-config && make MODE=debug fw-qemu-build
 
-RUN test -x parallel-qemu-saved/build/qemu-system-aarch64 \
- && test -x qemu-saved/build/qemu-system-aarch64 \
- && test -f parallel-qemu-saved/pc-bios/efi-virtio.rom \
- && test -f parallel-qemu-saved/pc-bios/efi-e1000.rom
+RUN test -x fw-qemu-saved/build/qemu-system-aarch64 \
+ && test -x timing-qemu-saved/build/qemu-system-aarch64 \
+ && test -f fw-qemu-saved/pc-bios/efi-virtio.rom \
+ && test -f fw-qemu-saved/pc-bios/efi-e1000.rom
 
 # Flexus (timing model) — produces /home/dev/qflex/kraken_out/lib{knotty,semi}kraken.so
 # which set_up_folders() symlinks into each experiment's run/ folder. Conan does the
 # heavy lifting; build-multiple-kraken_vanilla.py wires the per-target wiring.cpp
 # variants and shells out to ./build for each.
-RUN make flexus-config && make flexus-build MODE=debug
+# Flexus stays -O3 here: the pre-merge debug image shipped out/lib/Release kraken libs; -O0 Flexus is ~10x slower per cycle.
+RUN make flexus-config && make kraken MODE=release
 
 
 

@@ -12,23 +12,25 @@ WORKDIR /home/dev/qflex
 # TODO address the two qemu versions
 ENV CFLAGS="$CFLAGS -Wno-error=incompatible-pointer-types -Wno-error=implicit-function-declaration -Wno-error=strict-prototypes -Wno-error=int-conversion"
 
-RUN --mount=type=bind,source=./qemu,target=/home/dev/qflex/qemu,rw \
+# bxdb: checkpoint database linked by both QEMUs (--with-bxdb) + the `bxdb` CLI copied into experiments.
+RUN make bxdb
+RUN --mount=type=bind,source=./timing-qemu,target=/home/dev/qflex/timing-qemu,rw \
     --mount=type=bind,source=./qemu-pdes,target=/home/dev/qflex/qemu-pdes,rw \
-    make MODE=release qemu-config && make MODE=release qemu-build
-RUN --mount=type=bind,source=./parallel-qemu,target=/home/dev/qflex/parallel-qemu,rw \
+    make MODE=release timing-qemu-config && make MODE=release timing-qemu-build
+RUN --mount=type=bind,source=./fw-qemu,target=/home/dev/qflex/fw-qemu,rw \
     --mount=type=bind,source=./qemu-pdes,target=/home/dev/qflex/qemu-pdes,rw \
-    make MODE=release parallel-qemu-config && make MODE=release parallel-qemu-build
+    make MODE=release fw-qemu-config && make MODE=release fw-qemu-build
 
-RUN test -x parallel-qemu-saved/build/qemu-system-aarch64 \
- && test -x qemu-saved/build/qemu-system-aarch64 \
- && test -f parallel-qemu-saved/pc-bios/efi-virtio.rom \
- && test -f parallel-qemu-saved/pc-bios/efi-e1000.rom
+RUN test -x fw-qemu-saved/build/qemu-system-aarch64 \
+ && test -x timing-qemu-saved/build/qemu-system-aarch64 \
+ && test -f fw-qemu-saved/pc-bios/efi-virtio.rom \
+ && test -f fw-qemu-saved/pc-bios/efi-e1000.rom
 
-# Flexus (timing model) — bind-mounted like qemu so the source tree isn't baked
+# Flexus (timing model) — bind-mounted like timing-qemu so the source tree isn't baked
 # into the image. Output kraken_out/ is in the layer (not the bind mount), so the
 # .so files persist and set_up_folders() can symlink them into experiments later.
 RUN --mount=type=bind,source=./flexus,target=/home/dev/qflex/flexus,rw \
-    make flexus-config && make flexus-build MODE=release
+    make flexus-config && make kraken MODE=release
 
 
 

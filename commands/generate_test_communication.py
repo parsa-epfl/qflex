@@ -18,7 +18,7 @@ class GenerateTestCommunication(SimulationCommand):
         final image name (-snapshot can't be used: its overlay hides the internal `loaded` snapshot).
         The ORIGINAL qcow is never opened by qemu → byte-identical; the copy is shared across
         experiments/runs and re-copied only if the source changed. Nothing is ever savevm'd.
-      * Load-phase / parallel-qemu (no Flexus) → measures NO U-IPC; the timing sweep is untouched.
+      * Load-phase / fw-qemu (no Flexus) → measures NO U-IPC; the timing sweep is untouched.
       * Arms the (otherwise-off) PDES data counters via QFLEX_MEASURE_DATA_MOVEMENT so multi-node
         runs report cross-node bytes/#chunks; single-node has no PDES wire (loopback only).
     result_new reads the produced files (netdev_*.txt, interrupts_*.txt, [PDES-WIRE]) if present.

@@ -37,6 +37,8 @@ def test_run_partition_runs_partitions_in_parallel(multi_context_for_phase, monk
     # Skip leaf prep (would try to copy non-existent QEMU binaries) and shm cleanup.
     monkeypatch.setattr(ExperimentContext, "prepare_for_execution", lambda self: None)
     monkeypatch.setattr(ExperimentContext, "clean_up", lambda self: None)
+    # Skip the node's real-run prerequisites (userfaultfd check + bxdb index build): there is no database here.
+    monkeypatch.setattr(RunPartitionCommand, "_prepare_timing_node", lambda self, exp: None)
     # Each idx is now a 1-second sleep instead of a real QEMU run.
     monkeypatch.setattr(RunIdxCommand, "cmd", lambda self: ["sleep 1"])
     # Skip the inter-idx 5s "let the system recover" sleeps and the "rm output_state".

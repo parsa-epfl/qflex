@@ -8,13 +8,9 @@ _leaf_defaults:
   network: none
   memory_gb: 64
   check_period_quantum_coeff: 5
-  host_name: ZEN3
   workload_name: data-caching
   population_seconds: 5
-  is_consolidated: false
-  primary_ipc: 2.0
-  primary_core_start: 0
   image_folder: /mnt/sdc/testing/
-  mounting_folder: /mnt/sdc/testing/
+  working_folder: /mnt/sdc/testing/
   image_name: root-single-node.qcow2
   use_image_directly: true

@@ -1,26 +1,77 @@
 from typing import Annotated, List, Optional
 
 from pydantic import BaseModel, Field, PrivateAttr
+import json
 import os
+import subprocess
+import sys
 import pandas
 
 
-from .host import Host, SMTHost, HOSTS, HostType
-from .workload import Workload, create_workload
+from .workload import Workload, CoreGroup, create_workload
 from .nic import NicLink
+from .prebuilt import get_prebuilt_folder, load_prebuilt_config, parse_memory_gb
+
+# Memory controller locations (mesh node ids) per supported core count. Flexus and WormCache lay the cores out
+# as a mesh numbered row by row: 2 cores 1x2, 4 cores 2x2, 8 cores 2x4, 16 cores 4x4, 32 cores 4x8, 48 cores 8x6
+# and 64 cores 8x8 (rows x columns). Up to 4 cores every core has a controller; from 16 cores on there is one
+# per 8 cores, in pairs on the left and right edges. Flexus is compiled for a fixed controller count:
+# `make kraken` builds a variant per count into kraken_out/mem<N>/ (must match KRAKEN_MEM_COUNTS in the Makefile).
+MEMORY_CONTROLLER_POSITIONS = {
+    1: "0",
+    2: "0,1",
+    4: "0,1,2,3",
+    8: "0",
+    16: "8,15",
+    32: "8,15,24,31",
+    48: "6,11,24,29,36,41",
+    64: "8,15,24,31,32,39,48,55",
+}
+# Where `make kraken` puts the Flexus simulators (the Docker image keeps them in /home/dev/qflex/kraken_out).
+KRAKEN_FOLDERS = ["./kraken_out", "/home/dev/qflex/kraken_out"]
+KRAKEN_LIBS = ["libknottykraken.so", "libsemikraken.so", "libphantomkraken.so"]
+
+# Files copied into each experiment's run folder: name in run/ -> (candidate sources, recipe that builds them).
+# The Docker image keeps the QEMU builds in ./*-qemu-saved/ (the QEMU sources are not part of the image),
+# while a native build leaves them in the submodules; the first existing candidate is used.
+RUN_FILES = {
+    "qemu-system-aarch64": (["./fw-qemu-saved/build/qemu-system-aarch64", "./fw-qemu/build/qemu-system-aarch64"], "make fw-qemu-build"),
+    "vanilla-qemu-system-aarch64": (["./timing-qemu-saved/build/qemu-system-aarch64", "./timing-qemu/build/qemu-system-aarch64"], "make timing-qemu-build MODE=release"),
+    "efi-virtio.rom": (["./fw-qemu-saved/pc-bios/efi-virtio.rom", "./fw-qemu/pc-bios/efi-virtio.rom"], "git submodule update --init fw-qemu"),
+    "efi-e1000.rom": (["./fw-qemu-saved/pc-bios/efi-e1000.rom", "./fw-qemu/pc-bios/efi-e1000.rom"], "git submodule update --init fw-qemu"),
+    "qemu-img": (["./fw-qemu-saved/build/qemu-img", "./fw-qemu/build/qemu-img"], "make fw-qemu-build"),
+    "QEMU_EFI.fd": (["./QEMU_EFI.fd"], "git checkout QEMU_EFI.fd"),
+    "debug.cfg": (["./debug.cfg"], "git checkout debug.cfg"),
+}
+# bxdb CLI (built by `make bxdb`): indexes the checkpoint database before the timing runs, purges it on partition-cleanup.
+BXDB_CLI = "./bxdb/target/release/bxdb"
+
+
+def find_run_file(name: str) -> str:
+    """Returns the first existing source of RUN_FILES[name], or raises with the recipe that builds it."""
+    candidates, recipe = RUN_FILES[name]
+    for candidate in candidates:
+        if os.path.exists(candidate):
+            return candidate
+    raise FileNotFoundError(f"Error: {name} not found (looked for {', '.join(candidates)}). Get it with `{recipe}`.")
 
 # TODO double check all the parameters and their descriptions
 # TODO check all the variables to match with the variables in templates
 # For anyone checking this with old scripts, all worklaod, and core information is combined into the cli, as it's part of the CLI paramers now
 
+def get_images_folder(working_folder: str) -> str:
+    """Default images folder: disks created with create-base-image, and prebuilt workloads in prebuilt/<id>."""
+    return os.path.join(os.path.abspath(working_folder), "images")
+
+
 def get_experiment_folder_address(
-    mounting_folder: str,
+    working_folder: str,
     experiment_name: str
 ) -> str:
     # Pure path computation — no filesystem side effects. The folder is
     # materialised by ExperimentContext.set_up_folders() (called from the
     # executor's leaf branch via prepare_for_execution()).
-    return os.path.abspath(f'{mounting_folder}/experiments/{experiment_name}')
+    return os.path.abspath(f'{working_folder}/experiments/{experiment_name}')
 
 # TODO move simulation context to a separate folder
 class SimulationContext(BaseModel):
@@ -41,6 +92,15 @@ class SimulationContext(BaseModel):
     is_parallel: bool = Field(default=True, description="whether the simulation is parallel or not")
     check_period_quantum_coeff: float = Field(default=53.0, description="Coefficient to determine the check period based on quantum size")
     use_cd_rom: bool = Field(default=False, description="Whether to use a CD-ROM for initial setup.")
+    machine_freq_ghz: float = Field(default=2.0, description="Frequency of the simulated cores in GHz, converts IPC to instructions per ns")
+
+def get_qemu_nic_option(network: str) -> str:
+    if 'none' == network.strip().lower():
+        return "-nic none"
+    elif 'user' == network.strip().lower():
+        return "-nic user,model=virtio-net-pci"
+    else:
+        raise ValueError("Unsupported network type. Supported types are 'none' and 'user'.")
 
 def create_simulation_context(
     core_count: int,
@@ -52,27 +112,15 @@ def create_simulation_context(
     memory_gb: int,
     check_period_quantum_coeff: float=53.0,
     use_cd_rom: bool=False,
+    machine_freq_ghz: float=2.0,
 ) -> SimulationContext:
     l2_way = 16
-    if core_count == 64:
-        memory_controller_count = 8
-        memory_controller_positions = "8,15,24,31,32,40,47,56"
-    elif core_count == 16:
-        memory_controller_count = 2
-        memory_controller_positions = "8,15"
-    # TODO check the memory for 8 and the other values
-    elif core_count <= 8:
-        memory_controller_count = 1
-        memory_controller_positions = "0"
-    else:
-        raise ValueError("Unsupported core count")
+    if core_count not in MEMORY_CONTROLLER_POSITIONS:
+        raise ValueError(f"Unsupported core count {core_count}. Supported: {', '.join(map(str, MEMORY_CONTROLLER_POSITIONS))}.")
+    memory_controller_positions = MEMORY_CONTROLLER_POSITIONS[core_count]
+    memory_controller_count = len(memory_controller_positions.split(","))
 
-    if 'none' == network.strip().lower():
-        network = "-nic none"
-    elif 'user' == network.strip().lower():
-        network = "-nic user,model=virtio-net-pci"
-    else:
-        raise ValueError("Unsupported network type. Supported types are 'none' and 'user'.")
+    network = get_qemu_nic_option(network)
     return SimulationContext(
         core_count=core_count,
         doubled_vcpu=doubled_vcpu,
@@ -88,11 +136,19 @@ def create_simulation_context(
         is_parallel=is_parallel,
         check_period_quantum_coeff=check_period_quantum_coeff,
         use_cd_rom=use_cd_rom,
+        machine_freq_ghz=machine_freq_ghz,
     )
 
-class IPNSInfo(BaseModel):
-    core_index: int = Field(description="Index of the core")
-    ipns: float = Field(description="IPNs for the core")
+# IPC-model coefficient columns of core_info.csv, in the order fw-qemu parses them
+# (must match bx_coeff_t in fw-qemu/include/sysemu/asid-coeff.h).
+CORE_INFO_COEFF_COLUMNS = [
+    "bx_private_icache_miss_coeff",
+    "bx_private_dcache_miss_coeff",
+    "bx_shared_cache_miss_coeff",
+    "bx_bp_miss_coeff",
+    "bx_drain_store_buffer_coeff",
+    "bx_instruction_coeff",
+]
 
 class ExperimentContext(BaseModel):
     """
@@ -100,15 +156,15 @@ class ExperimentContext(BaseModel):
     """
     experiment_name: str = Field(description="Name of the experiment")
     # TODO move image name to the workload section
-    image_folder: str = Field(description="Address of the image to use")
+    image_folder: str = Field(description="Folder holding the images; defaults to <working_folder>/images")
     image_name: str = Field(description="Name of the image to use")
     original_image_name: str = Field(default="", description="Optional pristine source image. Single-node only: when image_name doesn't exist yet, it's copied from this. Multi-node bakes per-node copying in (copy_image_for_node / parent_image_name), so this is ignored there.")
     simulation_context: SimulationContext = Field(description="Simulation context containing detailed configuration")
-    host: Host | SMTHost = Field(description="Host configuration")
     workload: Workload = Field(description="Workload configuration")
-    mounting_folder: str = Field(default=".", description="Base working directory of qflex. use for shared folders")
+    working_folder: str = Field(default=".", description="Working folder of qflex, holding experiments/ (and images/ unless image_folder is set)")
     use_image_directly: bool = Field(default=False, description="Whether to use the image directly from image folder instead of copying it to experiments folder")
     loadvm_name: str = Field(default="", description="Name of the loadvm to use in QEMU, optional")
+    prebuilt_workload: str = Field(default="", description="ID of a prebuilt workload (e.g. 16c/dc) to start the experiment from, see ./qflex image list.")
     use_gdb: bool = Field(default=False, description="Wrap the qemu invocation in `gdb -ex run --args ...`. Defaults to False so leaves run qemu directly and don't depend on gdb's interactive prompt handling on segfault; opt in (e.g. in a debug YAML) when you actually want the gdb wrap.")
     binaries_folder: str = Field(default="", description="Folder holding qemu-system-aarch64 (FW/parallel) and vanilla-qemu-system-aarch64 (timing) that override the ./*-saved/build/ binaries in run/. Written per label by `make stash-build`; empty = use the -saved trees.")
     extra_qemu_args: str = Field(default="", description="Verbatim extra arguments appended to the qemu command line of every phase (e.g. '-d nochain,int' for an interrupt trace). Empty = unchanged cmdline.")
@@ -118,7 +174,6 @@ class ExperimentContext(BaseModel):
     copy_image_per_node: bool = Field(default=True, description="Whether to copy+rename the image to a per-node -node<N> file. The factory sets this False on a leaf that brought its own distinct image_name, so that image is used directly instead of being overwritten by the -node<N> copy.")
     parent_image_name: str = Field(default="", description="Parent (group) image_name, stamped onto an own-image leaf by the factory. Used as the source to copy into the leaf's own image_name when that per-node image file doesn't exist yet.")
     seed_image_address: str = Field(default="", description="Full address of the seed image to use. Set up during initialization based on other parameters.")
-    include_affinity: bool = Field(default=False, description="Whether or not generate affinity index in core_info.csv.")
     all_phantom_cores: bool = Field(default=False, description="If True, this whole node has zero detailed-modeled cores: every core advances at the phantom IPC instead of being warmed/timed. How it's realized depends on multi_modal.")
     multi_modal: bool = Field(default=True, description="Only meaningful when all_phantom_cores. True (default) = multi-fidelity: the phantom node runs a different binary (parallel qemu) with plugins dropped. False = uniform: the phantom node runs the same binary+plugins as every node, with all cores phantom (libphantomkraken in timing, worm warming zero cores in FW).")
     node_number: int = Field(default=-1, description="Node number in multi-node setup, -1 means single node. 0 is the master node.")
@@ -130,7 +185,6 @@ class ExperimentContext(BaseModel):
     partition_number: int = Field(default=-1, description="Partition number for this node, used for some qemu options.")
     partition_count: int = Field(default=16, description="Number of partitions the per-sampling-unit checkpoints are split into for parallel timing runs (driven by the `partition` phase). Same value is used downstream by `run-partition` to enumerate partitions.")
     sample_size: int = Field(default=30, description="Number of sampling units the `fw` phase emits checkpoints for. Only the `fw` command consumes this; the timing-phase commands ignore it.")
-    save_next_core_info: bool = Field(default=False, description="Whether the `result` phase saves the refined IPC as core_info_<next>.csv (next = max required across nodes, rounded to 50). Default False so a standalone/rerun `result` doesn't accidentally write a new sized file; the statistical-sample loop forces it True.")
     warming_ratio: int = Field(default=2, description="Detailed-warming prefix length within each sampling unit, in units of `stat_interval_cycles`. Consumed by the timing-phase commands `run-partition` / `run-single-partition` / `run-idx`; ignored by every other phase.")
     measurement_ratio: int = Field(default=1, description="Measurement segment length within each sampling unit, in units of `stat_interval_cycles`. Consumed by the timing-phase commands `run-partition` / `run-single-partition` / `run-idx`; ignored by every other phase.")
     stat_interval_cycles: int = Field(default=100000, description="Flexus stats-dump interval in cycles (the `:B` in the libqflex `cycles=A:B` arg) and the unit in which warming_ratio / measurement_ratio are expressed. Timing phase only.")
@@ -198,7 +252,7 @@ class ExperimentContext(BaseModel):
 
     def full_timing_total_cycles(self) -> int:
         # workload.population is ns; +1 as in run-idx so the last stats dump lands before Flexus stops.
-        return (self.full_timing_cycles or int(self.workload.population * self.workload.IPC_info.machine_freq_ghz)) + 1
+        return (self.full_timing_cycles or int(self.workload.population * self.simulation_context.machine_freq_ghz)) + 1
 
     def get_partition_folder(self) -> str:
         if self.partition_number < 0:
@@ -228,8 +282,8 @@ class ExperimentContext(BaseModel):
                 shm_names.append(f"{prefix}pdes_{me}_to_{peer}"+partition_str+idx_str)
         return shm_names
 
-    def get_mounting_folder(self) -> str:
-        return self.mounting_folder
+    def get_working_folder(self) -> str:
+        return self.working_folder
 
     def get_experiment_folder_address(self) -> str:
         """
@@ -237,7 +291,7 @@ class ExperimentContext(BaseModel):
         """
         # TODO add some more document on how the folder structure works and why this is good that these folders get repeated for each experiment as it keeps them isolated and easy to copy and move
         # TODO clean this up later, but done this for when need to make a directory but don't have the full context
-        return get_experiment_folder_address(self.get_mounting_folder(), self.experiment_name)
+        return get_experiment_folder_address(self.get_working_folder(), self.experiment_name)
 
     def get_group_experiment_folder_address(self) -> str:
         """Group's experiment folder. For a sub-experiment leaf this is the
@@ -249,9 +303,9 @@ class ExperimentContext(BaseModel):
     def get_local_image_address(self) -> str:
         return self.image_address
     def get_vanila_qemu_build_folder(self) -> str:
-        return f'{self.get_experiment_folder_address()}/qemu-saved'
+        return f'{self.get_experiment_folder_address()}/timing-qemu-saved'
     def get_pflex_qemu_build_folder(self) -> str:
-        return f'{self.get_experiment_folder_address()}/parallel-qemu-saved'
+        return f'{self.get_experiment_folder_address()}/fw-qemu-saved'
     
 
     @property
@@ -276,8 +330,75 @@ class ExperimentContext(BaseModel):
 
         return new_address, new_file_name
 
+    def get_prebuilt_record_address(self) -> str:
+        """config.json of the prebuilt workload the experiment was set up from (absent otherwise)."""
+        return f"{self.get_experiment_folder_address()}/run/prebuilt.json"
+
+    def set_up_prebuilt_image(self):
+        """
+        Sets the experiment up from a prebuilt workload (./qflex image pull). The first command copies the
+        disk into run/ (the experiment writes snapshot entries into it) and links the read-only base.zstd;
+        the choice is recorded in run/prebuilt.json, so later commands keep using run/root.qcow2 and ignore
+        --image-name.
+        """
+        run = f"{self.get_experiment_folder_address()}/run"
+        record = self.get_prebuilt_record_address()
+        if os.path.exists(record):
+            with open(record) as f:
+                config = json.load(f)
+            if self.prebuilt_workload and self.prebuilt_workload != config["id"]:
+                raise ValueError(f"Error: experiment {self.experiment_name} was set up from prebuilt workload {config['id']}, not {self.prebuilt_workload}.")
+            self.prebuilt_workload = config["id"]
+            self.validate_prebuilt_config(config)
+        else:
+            if self.use_image_directly:
+                raise ValueError("Error: --prebuilt-workload cannot be combined with --use-image-directly.")
+            source = get_prebuilt_folder(self.image_folder, self.prebuilt_workload)
+            if not os.path.isfile(f"{source}/config.json"):
+                raise FileNotFoundError(f"Error: prebuilt workload {self.prebuilt_workload} not found in {source}. Download it with `./qflex image pull {self.prebuilt_workload} --working-folder {self.working_folder}`.")
+            config = load_prebuilt_config(source)
+            self.validate_prebuilt_config(config)
+            os.makedirs(run, exist_ok=True)
+            for file in ["root.qcow2", "base.zstd"]:
+                if os.path.lexists(f"{run}/{file}"):
+                    raise FileExistsError(f"Error: {run}/{file} already exists; the experiment was already set up from another image. Use a new --experiment-name.")
+            print(f"Copying {source}/root.qcow2 to {run}/root.qcow2 ...")
+            # The downloaded files are read-only; reflink makes the copy free on filesystems that support it.
+            subprocess.run(["cp", "--reflink=auto", f"{source}/root.qcow2", f"{run}/root.qcow2.part"], check=True)
+            os.chmod(f"{run}/root.qcow2.part", 0o644)
+            os.replace(f"{run}/root.qcow2.part", f"{run}/root.qcow2")
+            # base.zstd is only read by -loadvm base, so all experiments share the downloaded file.
+            os.symlink(f"{source}/base.zstd", f"{run}/base.zstd")
+            with open(record, "w") as f:
+                json.dump({"id": self.prebuilt_workload, **config}, f, indent=2)
+        self.image_name = "root.qcow2"
+        self.image_address = f"{run}/root.qcow2"
+        if not self.loadvm_name:
+            self.loadvm_name = "base"
+
+    def validate_prebuilt_config(self, config: dict):
+        """The base snapshot only restores on the machine it was taken with."""
+        sim = self.simulation_context
+        cpu_cores = sim.core_count * (2 if sim.doubled_vcpu else 1)
+        expected = {
+            "core count (--core-count)": (config["measured_core_count"], sim.core_count),
+            "vCPU count (--core-count, --doubled-vcpu)": (config["cpu_cores"], cpu_cores),
+            "memory (--memory-gb)": (parse_memory_gb(config["memory"]), sim.memory_gb),
+            "network (--network)": (get_qemu_nic_option(config["network_card"]), sim.qemu_nic),
+        }
+        mismatches = [f"  {name}: prebuilt {want}, experiment {got}" for name, (want, got) in expected.items() if want != got]
+        if mismatches:
+            raise ValueError(
+                f"Error: the experiment does not match prebuilt workload {self.prebuilt_workload}:\n" + "\n".join(mismatches)
+                + "\nThese settings are read from the workload's config.json: remove --core-count, --doubled-vcpu, --memory-gb and --network."
+            )
+
     def set_up_image(self):
 
+        # A prebuilt workload brings its own disk + base snapshot into run/ (single-node, no per-node copies).
+        if self.prebuilt_workload or os.path.exists(self.get_prebuilt_record_address()):
+            self.set_up_prebuilt_image()
+            return
         self.seed_image_address = f"{self.image_folder}/{self.seed_image_name}"
         if self.use_image_directly:
             self.image_address = f"{self.image_folder}/{self.image_name}"
@@ -337,10 +458,8 @@ class ExperimentContext(BaseModel):
     def set_up_folders(self):
         # TODO go through all the files being copied with shanqing
 
-        if not os.path.exists(f"{self.get_mounting_folder()}/experiments"):
-            os.makedirs(f"{self.get_mounting_folder()}/experiments", exist_ok=False)
-        if not os.path.exists(f"{self.get_mounting_folder()}/images"):
-            os.makedirs(f"{self.get_mounting_folder()}/images", exist_ok=False)
+        if not os.path.exists(f"{self.get_working_folder()}/experiments"):
+            os.makedirs(f"{self.get_working_folder()}/experiments", exist_ok=False)
         if not os.path.exists(self.get_experiment_folder_address()):
             os.makedirs(self.get_experiment_folder_address(), exist_ok=False)
         if not os.path.exists(f"{self.image_folder}"):
@@ -361,11 +480,18 @@ class ExperimentContext(BaseModel):
             os.system(f"rm -f {self.get_experiment_folder_address()}/run/{self.image_name}")
             os.symlink(self.get_local_image_address(), f"{self.get_experiment_folder_address()}/run/{self.image_name}")
 
+        # Find the built files first, so a missing build fails before anything is copied.
+        run_files = {name: find_run_file(name) for name in RUN_FILES}
+        if not os.path.exists(BXDB_CLI):
+            raise FileNotFoundError(f"Error: bxdb CLI not found at {BXDB_CLI}. Build it with `make bxdb`.")
+        kraken_folder = self.get_kraken_folder()
+
         root_sls = [
            "partition.py",
            "result.py",
            "collect.py",
-           "result_new.py"
+           "training_model.py",
+           "training_by_asid.py",
         ]
         for file in root_sls:
             os.system(f"cp -u ./{file} {self.get_experiment_folder_address()}/{file}")
@@ -374,30 +500,22 @@ class ExperimentContext(BaseModel):
 
         # check that both build/qemu-system-aarch64 exists in run folder plus efi-virtio.rom
         # link all of them
-        # TODO check if rom and bios files can be linked from parallel-qemu-saved when using qemu
+        # TODO check if rom and bios files can be linked from fw-qemu-saved when using qemu
         # TODO check why files are being turned into bz2
         
         
-        # Read the staged trees the Makefile produces. `make parallel-qemu-build`
-        # copies parallel-qemu/build/ → parallel-qemu-saved/build/ and same for
-        # qemu → qemu-saved; the docker image build is expected to run those
+        # Read the staged trees the Makefile produces. `make fw-qemu-build`
+        # copies fw-qemu/build/ → fw-qemu-saved/build/ and same for
+        # qemu → timing-qemu-saved; the docker image build is expected to run those
         # targets so both `-saved/` dirs are present in the image regardless of
         # variant (release/debug, base/worm).
         # (source, target_basename_in_run_folder)
-        run_files: list[tuple[str, str]] = [
-            ("./parallel-qemu-saved/build/qemu-system-aarch64", "qemu-system-aarch64"),
-            ("./qemu-saved/build/qemu-system-aarch64", "vanilla-qemu-system-aarch64"),
-            # TODO if we ever decide to change EFI and bios, this needs to change
-            ("./QEMU_EFI.fd", "QEMU_EFI.fd"),
-            ("./parallel-qemu-saved/pc-bios/efi-virtio.rom", "efi-virtio.rom"),
-            ("./parallel-qemu-saved/pc-bios/efi-e1000.rom", "efi-e1000.rom"),
-            ("debug.cfg", "debug.cfg"),
-        ]
-        for src, basename in run_files:
+        for basename, src in run_files.items():
             link_address = f"{self.get_experiment_folder_address()}/run/{basename}"
             print(f"copying {src} to {link_address}...")
             # TODO add checks for when cp fails
             os.system(f"cp -u {src} {link_address}")
+        os.system(f"cp -u {BXDB_CLI} {self.get_experiment_folder_address()}/bin/bxdb")
         # Explicit binary set wins regardless of mtime, but only when it differs: rewriting a binary that
         # parallel partitions are executing gives them ETXTBSY. A missing file must fail here, not fall back.
         if self.binaries_folder:
@@ -405,35 +523,36 @@ class ExperimentContext(BaseModel):
                 src = f"{self.binaries_folder}/{basename}"
                 assert os.path.exists(src), f"binaries_folder has no {basename}: {src}"
                 os.system(f"cmp -s {src} {self.get_experiment_folder_address()}/run/{basename} || cp -f {src} {self.get_experiment_folder_address()}/run/{basename}")
-        # TODO turn WormCacheQFlex address into a parameter
-        # WormCacheQFlex is the FW-only plugin (not used in the timing phase), so materialise it once
+        # TODO turn WormCache address into a parameter
+        # WormCache is the FW-only plugin (not used in the timing phase), so materialise it once
         # at node level — timing partition/idx leaves don't need it and must not re-copy it per idx.
         if self._is_node_level_setup:
-            if not os.path.exists(f"./WormCacheQFlex"):
-                raise FileNotFoundError("WormCacheQFlex folder not found in the working directory.")
-            worm_dest = f"{self.get_experiment_folder_address()}/lib/WormCacheQFlex"
+            if not os.path.exists(f"./WormCache"):
+                raise FileNotFoundError("WormCache folder not found in the working directory.")
+            worm_dest = f"{self.get_experiment_folder_address()}/lib/WormCache"
             if not os.path.exists(worm_dest):
-                os.system(f"cp -r ./WormCacheQFlex {worm_dest}")
+                os.system(f"cp -r ./WormCache {worm_dest}")
             else:
                 # Refresh the plugin source each run so host edits propagate into a reused experiment
                 # folder (otherwise the components stay stale while init_warm regenerates parameter.rs,
                 # causing const mismatches). Host has no target/, so `/.` overwrites only source files
                 # and leaves the per-experiment cargo build cache (target/) intact.
-                os.system(f"cp -r ./WormCacheQFlex/. {worm_dest}/")
+                os.system(f"cp -r ./WormCache/. {worm_dest}/")
 
-        # Move files to lib
-        lib_files = [
-            "libknottykraken.so",
-            "libsemikraken.so",
-            "libphantomkraken.so"
-        ]
-        for f in lib_files:
-            if not os.path.exists(f"/home/dev/qflex/kraken_out/{f}"):
-                raise FileNotFoundError(f"Error: {f} not found in ./home/dev/qflex/kraken_out/")
+        # Copy the Flexus simulators built for the experiment's memory controller count to lib.
+        for f in KRAKEN_LIBS:
             # cp -u: refresh when kraken_out has a newer build so a rebuilt lib reaches a REUSED
             # experiment (the old `if not exists` only copied once, leaving a stale .so). -u skips the
             # copy when unchanged — these libs are ~200 MB, so don't re-copy needlessly.
-            os.system(f"cp -u /home/dev/qflex/kraken_out/{f} {self.get_experiment_folder_address()}/lib/{f}")
+            os.system(f"cp -u {kraken_folder}/{f} {self.get_experiment_folder_address()}/lib/{f}")
+
+    def get_kraken_folder(self) -> str:
+        """Folder with the Flexus simulators compiled for this experiment's memory controller count."""
+        variant = f"mem{self.simulation_context.mem_controller_count}"
+        for folder in KRAKEN_FOLDERS:
+            if all(os.path.exists(f"{folder}/{variant}/{lib}") for lib in KRAKEN_LIBS):
+                return os.path.abspath(f"{folder}/{variant}")
+        raise FileNotFoundError(f"Error: no Flexus simulators ({', '.join(KRAKEN_LIBS)}) for {self.simulation_context.mem_controller_count} memory controllers ({variant}) in {' or '.join(KRAKEN_FOLDERS)}. Build them with `make kraken MODE=release`.")
 
         
     def shm_clean_up(self):
@@ -512,7 +631,7 @@ class ExperimentContext(BaseModel):
                 # phantom=on makes the PDES engine seed self_ready at creation (CTRL_READY immediately, then
                 # ride the master's CTRL_CLEANUP). Set for EVERY phantom node, every phase: a phantom runs no
                 # detailed model that decides when it stops, so it announces exit-readiness right away. In the
-                # TIMING phase it then serves the whole window (libphantomkraken/parallel-qemu keeps advancing
+                # TIMING phase it then serves the whole window (libphantomkraken/fw-qemu keeps advancing
                 # until terminate). In init/FW it ALSO writes a checkpoint, but the early CTRL_READY can no
                 # longer drop it: the master's checkpoint-exit gate keys on CTRL_CKP_DONE (the post-save ACK in
                 # qemu-pdes), not ready_peers — so the master always waits for every node's savevm to finalise.
@@ -533,116 +652,77 @@ class ExperimentContext(BaseModel):
         # caller that bypasses prepare_for_execution.
         self.compute_runtime_settings()
 
-    def get_ipns_per_core(self) -> list[IPNSInfo]:
+    def core_info_rows(self) -> list[list]:
+        """One row per vCPU in the 9-column format fw-qemu parses: constant model at the IPC of the vCPU's group
+        (ipns = ipc x machine_freq_ghz); `train` later switches cores to the ipc-model. vCPU i is pinned to host core i."""
+        rows = []
+        for vcpu_idx, ipc in enumerate(self.workload.ipc_per_vcpu()):
+            ipns = round(ipc * self.simulation_context.machine_freq_ghz, 2)
+            rows.append([vcpu_idx, "constant", ipns] + [0.0] * len(CORE_INFO_COEFF_COLUMNS))
+        return rows
 
-        # TODO This part looks messy to me, we need to revisit it later 
-        is_consolidated = self.workload.IPC_info.is_consolidated
-        has_client = self.simulation_context.doubled_vcpu
-        core_list = self.host.get_core_sequence_as_list()
-        results: list[IPNSInfo] = []
-        
-        core_count = self.simulation_context.core_count
-
-        primary_ipc = self.workload.IPC_info.primary_ipc
-        secondary_ipc = self.workload.IPC_info.secondary_ipc
-        phantom_ipc = self.workload.IPC_info.phantom_cpu_ipc
-        min_ipc = self.workload.IPC_info.min_ipc
-        machine_freq_ghz = self.workload.IPC_info.machine_freq_ghz
-        ipns_primary = round(primary_ipc * machine_freq_ghz, 2)
-        ipns_secondary = round(secondary_ipc * machine_freq_ghz, 2)
-        ipns_phantom = round(
-            phantom_ipc * machine_freq_ghz / min_ipc * primary_ipc,
-            2
-        )
-
-        if self.all_phantom_cores:
-            for core_idx in range(core_count):
-                results.append(IPNSInfo(core_index=core_list[core_idx], ipns=ipns_phantom))
-        elif not is_consolidated:
-            for core_idx in range(core_count):
-                results.append(IPNSInfo(core_index=core_list[core_idx], ipns=ipns_primary))
-        else:
-            primary_core_start = self.workload.core_range.primary_core_start
-            secondary_core_start = self.workload.core_range.secondary_core_start
-            # TODO check this with shanqing, changed this so you can give core numbers that are actually used unlike the og script
-            for core_idx in range(primary_core_start, secondary_core_start):
-                results.append(IPNSInfo(core_index=core_list[core_idx], ipns=ipns_primary))
-            for core_idx in range(secondary_core_start, core_count):
-                results.append(IPNSInfo(core_index=core_list[core_idx], ipns=ipns_secondary))
-            
-        if has_client:
-            for core_idx in range (core_count, core_count * 2):
-                results.append(IPNSInfo(core_index=core_list[core_idx], ipns=ipns_phantom))
-
-        return results
-    
     def run_core_info_path(self) -> str:
         return f'{self.get_experiment_folder_address()}/run/core_info.csv'
 
-    def sized_core_info_sizes(self) -> List[int]:
-        """Sampling-unit sizes S for which a run/core_info_<S>.csv exists, ascending."""
-        import glob
-        sizes = []
-        for p in glob.glob(f'{self.get_experiment_folder_address()}/run/core_info_*.csv'):
-            stem = os.path.basename(p)[len("core_info_"):-len(".csv")]
-            if stem.isdigit():
-                sizes.append(int(stem))
-        return sorted(sizes)
-
-    def get_ipns_csv(self) -> str:
+    def get_ipns_csv(self) -> None:
         """
-        Generates a CSV file containing IPNS information for each core to both cfg and run folders.
+        Writes cfg/core_info.csv (the timekeeping model of every vCPU, see core_info_rows) unless it exists —
+        `train` replaces it between iterations — and points run/core_info.csv (read by fw-qemu) at it.
         """
-        # TODO check on this as well as we talked about removing the dependancy between host and target
-        # Check if file exists, if it does not exist create a default one
         target = f'{self.get_experiment_folder_address()}/cfg/core_info.csv'
         if not os.path.exists(target):
-            if self.include_affinity:
-                df = pandas.DataFrame([[ipns_info.ipns, ipns_info.core_index] for ipns_info in self.get_ipns_per_core()], columns=["ipns", "affinity_core_idx"])
-            else:
-                df = pandas.DataFrame([[ipns_info.ipns] for ipns_info in self.get_ipns_per_core()], columns=["ipns"])
+            df = pandas.DataFrame(self.core_info_rows(), columns=["host_core_idx", "model_type", "ipns"] + CORE_INFO_COEFF_COLUMNS)
             df.to_csv(target, index=False)
         else:
             print(f"============== core_info.csv already exists at {target}, not overwriting it. ==============")
-        run_dir = f'{self.get_experiment_folder_address()}/run'
-        # Step 1: always materialise the base core_info for this experiment's sample
-        # unit (the cli/yaml value). Higher sizes are refined later by the result phase.
-        base = f'{run_dir}/core_info_{self.sample_size}.csv'
-        if not os.path.exists(base):
-            os.system(f"cp {target} {base}")
-        # Step 2: point the hardcoded core_info.csv (read by other code) at the biggest
-        # core_info_<size>.csv on disk. Atomic tmp+mv: 16 partition leaves run this concurrently
-        # while their flexus instances READ core_info.csv — an rm+cp window would hand a reader a
-        # missing/partial file.
+        # Atomic tmp+rename: 16 partition leaves run this concurrently while their qemus READ core_info.csv.
         sym_target = self.run_core_info_path()
-        biggest = self.sized_core_info_sizes()[-1]
-        os.system(f"cp {run_dir}/core_info_{biggest}.csv {sym_target}.tmp.{os.getpid()} && mv -f {sym_target}.tmp.{os.getpid()} {sym_target}")
+        tmp = f"{sym_target}.tmp.{os.getpid()}"
+        os.symlink("../cfg/core_info.csv", tmp)
+        os.replace(tmp, sym_target)
 
 
         
 
 
+def find_prebuilt_config(working_folder: str, image_folder: str, experiment_name: str, prebuilt_workload: str) -> dict | None:
+    """
+    config.json of the prebuilt workload of the experiment: run/prebuilt.json once the experiment is set up
+    (so later commands do not need prebuilt_workload), else the downloaded one. None without a prebuilt workload.
+    """
+    record = f"{working_folder}/experiments/{experiment_name}/run/prebuilt.json"
+    if os.path.exists(record):
+        with open(record) as f:
+            config = json.load(f)
+        # The experiment keeps the config.json it was set up with; tell the user when the download changed since.
+        source = get_prebuilt_folder(image_folder, config["id"])
+        if os.path.isfile(f"{source}/config.json") and load_prebuilt_config(source) != {k: v for k, v in config.items() if k != "id"}:
+            print(f"Warning: {record} differs from {source}/config.json, which changed after the experiment was set up. "
+                  f"The experiment keeps using {record}; start a new experiment to use the new config.json.", file=sys.stderr)
+        return config
+    if not prebuilt_workload:
+        return None
+    source = get_prebuilt_folder(image_folder, prebuilt_workload)
+    if not os.path.isfile(f"{source}/config.json"):
+        raise FileNotFoundError(f"Error: prebuilt workload {prebuilt_workload} not found in {source}. Download it with `./qflex image pull {prebuilt_workload} --working-folder {working_folder}`.")
+    return load_prebuilt_config(source)
+
+
 def create_experiment_context(
-    core_count: Annotated[int, Field(description="Number of CPU cores for the VM.")],
     quantum_size: Annotated[int, Field(description="Quantum size for the simulator in nanoseconds.")],
-    doubled_vcpu: Annotated[bool, Field(description="Double the number of CPU cores for the client.")],
     llc_size_per_tile_mb: Annotated[int, Field(description="LLC size per tile in MB.")],
     is_parallel: Annotated[bool, Field(description="Whether the simulation is parallel or not.")],
-    network: Annotated[str, Field(description="Network mode, either user or none, this is in addition to connecting to internet and other nodes that are there by default.")],
-    memory_gb: Annotated[int, Field(description="Memory size for the VM in GB.")],
-    # Host section:
-    host_name: Annotated[str, Field(description="Host name, used to create initial ipns file.")],
-    # Workload section:
-    workload_name: Annotated[str, Field(description="Workload name.")],
-    primary_core_start: Annotated[int, Field(description="Starting core for primary workload.")],
-    is_consolidated: Annotated[bool, Field(description="Whether the workload is consolidated or not.")],
-    primary_ipc: Annotated[float, Field(description="Target IPC for primary workload.")],
-    population_seconds: Annotated[float, Field(description="Population size for the workload in seconds.")],
-    secondary_core_start: Annotated[int, Field(description="Starting core for secondary workload. Only used if consolidated is True.")] = -1,
-    secondary_ipc: Annotated[float, Field(description="Target IPC for secondary workload. Only used if consolidated is True.")] = 0.0,
-    phantom_cpu_ipc: Annotated[float, Field(description="Target IPC for phantom CPU. This is used for the client in the same node. Only used in double core mode.")] = -1.0,
+    # Machine and workload: read from the config.json of --prebuilt-workload when not given
+    core_count: Annotated[Optional[int], Field(description="Number of simulated cores. Default with prebuilt_workload: from its config.json.")] = None,
+    doubled_vcpu: Annotated[Optional[bool], Field(description="Double the vCPUs for the client (phantom cores). Default with prebuilt_workload: from its config.json.")] = None,
+    network: Annotated[Optional[str], Field(description="Network mode, either user or none, this is in addition to connecting to internet and other nodes that are there by default. Default with prebuilt_workload: from its config.json.")] = None,
+    memory_gb: Annotated[Optional[int], Field(description="Memory size for the VM in GB. Default with prebuilt_workload: from its config.json.")] = None,
+    workload_name: Annotated[Optional[str], Field(description="Workload name. Default with prebuilt_workload: from its config.json.")] = None,
+    groups: Annotated[Optional[List[CoreGroup]], Field(description='vCPU groups as name:cores[:ipc], e.g. "dc:0-7:0.6,ws:8-15:4.2,phantom:16-31:4" (IPC defaults: 2, phantom 4). Default: from the config.json of prebuilt_workload, else one group over all cores (plus phantom with doubled_vcpu; an all_phantom_cores node is one phantom group).')] = None,
+    population_seconds: Annotated[Optional[float], Field(description="Population length of functional warming in simulated seconds. Default with prebuilt_workload: its suggested population.")] = None,
+    prebuilt_workload: Annotated[str, Field(description="Start from a prebuilt workload, e.g. 16c/dc (see ./qflex image list; download it with ./qflex image pull). The first command copies its disk into the experiment's run folder; later commands reuse it. loadvm_name defaults to base.")] = "",
     # experiment sections
-    image_folder: Annotated[str, Field(description="Folder where images are stored.")] = "./images",
+    image_folder: Annotated[str, Field(description="Folder where images are stored. Empty = <working_folder>/images.")] = "",
     experiment_name: Annotated[str, Field(description="Name of the experiment. Used for organizing output files.")] = "default-experiment",
     image_name: Annotated[str, Field(description="Name of the image file to load.")] = "root.qcow2",
     original_image_name: Annotated[str, Field(description="Optional pristine source image (settable via CLI --original-image-name or YAML). Single-node only: when image_name doesn't exist in image_folder yet, it's copied from this. Multi-node bakes per-node copying in (copy_image_for_node / parent_image_name), so this is ignored there.")] = "",
@@ -652,11 +732,10 @@ def create_experiment_context(
     binaries_folder: Annotated[str, Field(description="Folder with qemu-system-aarch64 + vanilla-qemu-system-aarch64 that override the ./*-saved/build/ binaries (parity harness: `make stash-build LABEL=...`). Empty = use the -saved trees.")] = "",
     extra_qemu_args: Annotated[str, Field(description="Verbatim extra qemu arguments appended to every phase's qemu command line (e.g. '-d nochain,int'). Empty = unchanged.")] = "",
     pdes_nic_opts: Annotated[str, Field(description="Verbatim options appended to every PDES virtio-net-pci -device clause (e.g. ',ioeventfd=off,tx=timer,x-txtimer=0'). Empty = unchanged.")] = "",
-    mounting_folder: Annotated[str, Field(description="Mounting directory where the experiment folders will be created.")] = ".",
+    working_folder: Annotated[str, Field(description="Working folder of qflex: experiments are created in <working_folder>/experiments (and images are kept in <working_folder>/images unless image_folder is set).")] = ".",
     check_period_quantum_coeff: Annotated[float, Field(description="Coefficient to determine the check period based on quantum size. The value multiplied by quantum size to get check period.")] = 53.0,
     use_cd_rom: Annotated[bool, Field(description="Whether to use a CD-ROM for initial setup.")] = False,
     machine_freq_ghz: Annotated[float, Field(description="Machine frequency in GHz.")] = 2.0,
-    include_affinity: Annotated[bool, Field(description="Whether or not to generate affinity index in core_info.csv.")] = False,
     all_phantom_cores: Annotated[bool, Field(description="If True, this whole node has zero detailed-modeled cores: every core advances at the phantom IPC instead of being warmed/timed. How it's realized depends on multi_modal.")] = False,
     multi_modal: Annotated[bool, Field(description="Only meaningful when all_phantom_cores. True (default) = multi-fidelity: the phantom node runs a different binary (parallel qemu) with plugins dropped. False = uniform: same binary+plugins as every node, all cores phantom (libphantomkraken in timing, worm warming zero cores in FW).")] = True,
     # Multi-node parameters
@@ -671,7 +750,6 @@ def create_experiment_context(
     partition_number: Annotated[int, Field(description="Partition number for the nodes to run things in parallel.")] = -1,
     partition_count: Annotated[int, Field(description="Number of partitions the per-sampling-unit checkpoints are split into for parallel timing runs.")] = 16,
     sample_size: Annotated[int, Field(description="Number of sampling units the `fw` phase emits checkpoints for. Only the `fw` command consumes this; other phases ignore it.")] = 30,
-    save_next_core_info: Annotated[bool, Field(description="Whether the `result` phase saves the refined IPC as core_info_<next>.csv. Default False so a standalone/rerun `result` doesn't accidentally write one; the statistical-sample loop forces it True.")] = False,
     warming_ratio: Annotated[int, Field(description="Detailed-warming prefix length within each sampling unit, in units of `stat_interval_cycles`. Consumed by the timing-phase commands `run-partition` / `run-single-partition` / `run-idx`; ignored by every other phase.")] = 2,
     measurement_ratio: Annotated[int, Field(description="Measurement segment length within each sampling unit, in units of `stat_interval_cycles`. Consumed by the timing-phase commands `run-partition` / `run-single-partition` / `run-idx`; ignored by every other phase.")] = 1,
     stat_interval_cycles: Annotated[int, Field(description="Flexus stats-dump interval in cycles (the `:B` in the libqflex `cycles=A:B` arg) and the unit in which warming_ratio / measurement_ratio are expressed. Timing phase only.")] = 100000,
@@ -732,19 +810,38 @@ def create_experiment_context(
             assert net_devs in ['e1000', 'virtio-net-pci'], "pdes_net_devs values must be either 'e1000' or 'virtio-net-pci'"
     
     # TODO check this to make sure it doesn't have edge cases
-    mounting_folder = os.path.abspath(mounting_folder)
-    image_folder = os.path.abspath(image_folder)
+    working_folder = os.path.abspath(working_folder)
+    image_folder = os.path.abspath(image_folder) if image_folder else get_images_folder(working_folder)
+
+    # A prebuilt workload describes its machine and workload; given values take precedence
+    # (set_up_prebuilt_image rejects machine values that do not match the snapshot).
+    config = find_prebuilt_config(working_folder, image_folder, experiment_name, prebuilt_workload)
+    if config is not None:
+        measured = config["measured_core_count"]
+        core_count = measured if core_count is None else core_count
+        doubled_vcpu = config["cpu_cores"] == 2 * measured if doubled_vcpu is None else doubled_vcpu
+        network = config["network_card"] if network is None else network
+        memory_gb = parse_memory_gb(config["memory"]) if memory_gb is None else memory_gb
+        workload_name = workload_name or config["workload"]
+        # Older config.json files have no groups nor population: one group with the default IPCs.
+        if groups is None and "groups" in config:
+            groups = [CoreGroup(**g) for g in config["groups"]]
+        if population_seconds is None:
+            population_seconds = config.get("suggested_population_seconds")
+    if groups is not None:
+        groups = [g if isinstance(g, CoreGroup) else CoreGroup(**g) for g in groups]
+    missing = [name for name, value in [("core_count", core_count), ("doubled_vcpu", doubled_vcpu),
+                                        ("network", network), ("memory_gb", memory_gb)] if value is None]
+    if not is_group and missing:
+        raise ValueError(f"Error: missing {', '.join(missing)} (required without prebuilt_workload).")
 
     workload = create_workload(
-        workload_name=workload_name,
-        primary_core_start=primary_core_start,
-        secondary_core_start=secondary_core_start,
-        is_consolidated=is_consolidated,
-        primary_ipc=primary_ipc,
-        secondary_ipc=secondary_ipc,
-        phantom_cpu_ipc=phantom_cpu_ipc,
+        workload_name=workload_name or "workload",
+        groups=groups,
+        core_count=core_count,
+        doubled_vcpu=doubled_vcpu,
         population_seconds=population_seconds,
-        machine_freq_ghz=machine_freq_ghz,
+        all_phantom=all_phantom_cores,
     )
 
     if image_name is None:
@@ -778,12 +875,8 @@ def create_experiment_context(
         memory_gb=memory_gb,
         check_period_quantum_coeff=check_period_quantum_coeff,
         use_cd_rom=use_cd_rom,
+        machine_freq_ghz=machine_freq_ghz,
     )
-
-    if host_name.upper() not in HostType.__members__.keys():
-        raise ValueError(f"Host type {host_name} not recognized. Available types: {list(HostType.__members__.keys())}")
-    host_type = HostType[host_name.upper()]
-    host = HOSTS[host_type]
 
     
 
@@ -794,17 +887,16 @@ def create_experiment_context(
         image_name=image_name,
         original_image_name=original_image_name,
         simulation_context=simulation_context,
-        host=host,
         workload=workload,
-        mounting_folder=mounting_folder,
+        working_folder=working_folder,
         use_image_directly=use_image_directly,
         image_address="", # will be set up during initialization based on other parameters
         loadvm_name=loadvm_name,
+        prebuilt_workload=prebuilt_workload,
         use_gdb=use_gdb,
         binaries_folder=binaries_folder,
         extra_qemu_args=extra_qemu_args,
         pdes_nic_opts=pdes_nic_opts,
-        include_affinity=include_affinity,
         all_phantom_cores=all_phantom_cores,
         multi_modal=multi_modal,
         node_number=node_number,
@@ -817,7 +909,6 @@ def create_experiment_context(
         partition_number=partition_number,
         partition_count=partition_count,
         sample_size=sample_size,
-        save_next_core_info=save_next_core_info,
         warming_ratio=warming_ratio,
         measurement_ratio=measurement_ratio,
         stat_interval_cycles=stat_interval_cycles,

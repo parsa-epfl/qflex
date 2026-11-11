@@ -34,7 +34,7 @@ class Load(SimulationCommand):
             )
 
         if not exp.interaction_script:
-            # WormCacheQFlex/src/parameter.rss
+            # WormCache/src/parameter.rss
             return [
                 f"cd {exp.get_experiment_folder_address()}/run",
                 load_cmd,

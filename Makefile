@@ -1,4 +1,5 @@
 export PYTHONPATH := $(PWD):$(PYTHONPATH)
+.PHONY: bxdb kraken kraken-one flexus-build
 
 
 serve-docs:
@@ -7,7 +8,7 @@ serve-docs:
 build-docs:
 	mkdocs build --clean
 
-# Set QFLEX_RECOMPILE=1 to recompile qemu + parallel-qemu + flexus inside the
+# Set QFLEX_RECOMPILE=1 to recompile timing-qemu + fw-qemu + flexus inside the
 # qflex_test container before pytest runs (starts the container if needed).
 # Useful when an iteration on submodule C source needs to reach real-run tests.
 test:
@@ -34,7 +35,7 @@ ifndef TEST
 endif
 	QFLEX_REAL_RUN_TESTS=1 python -m pytest -v -s --tb=long $(TEST)
 
-# Recompile qemu/ + parallel-qemu/ inside a dedicated long-lived
+# Recompile timing-qemu/ + fw-qemu/ inside a dedicated long-lived
 # `qflex-test-iterate` container. Reuses the prebuilt -saved/ trees baked into
 # the image, so only changed files recompile — much faster than rebuilding the
 # whole docker image. Use during iteration on PDES / QEMU source.
@@ -60,24 +61,40 @@ flexus-config:
 	conan profile detect --force
 
 
-build-kraken:
-	python3 build-multiple-kraken_vanilla.py && \
-	rm -rf ./kraken_out&& \
-	mkdir -p ./kraken_out && \
-	cp -r out/lib/Release/* ./kraken_out && \
+# Memory controller counts the simulators are built for, covering 1 and 8 (1), 2 and 16 (2), 4 and 32 (4),
+# 48 (6) and 64 (8) cores. Must match MEMORY_CONTROLLER_POSITIONS in commands/config.py.
+KRAKEN_MEM_COUNTS ?= 1 2 4 6 8
+KRAKEN_SIMS = knottykraken semikraken phantomkraken
+# The controller count is a compile-time constant in the wiring; patch it for one build and restore the file.
+KRAKEN_WIRING_PATTERN = (FLEXUS_INSTANTIATE_COMPONENT_ARRAY\( MemoryLoopback, theMemoryCfg, theMemory, FIXED, DIVIDE, )[0-9]+ \);
+
+# Build one simulator for one memory-controller count into kraken_out/mem<MEM>/: make kraken-one SIM=knottykraken MEM=2 MODE=release
+kraken-one:
+ifndef MODE
+	$(error MODE is not set. Usage: make kraken MODE=debug|release)
+endif
+	wiring=flexus/target/$(SIM)/wiring.cpp; \
+	if grep -qE '$(KRAKEN_WIRING_PATTERN)' $$wiring; then cp $$wiring $$wiring.orig; sed -i -E 's/$(KRAKEN_WIRING_PATTERN)/\1$(MEM) );/' $$wiring; fi; \
+	conan build flexus -pr flexus/target/_profile/$(MODE) --name=$(SIM) -of ./out -b missing && \
+	conan export-pkg flexus -pr flexus/target/_profile/$(MODE) --name=$(SIM) -of ./out; rc=$$?; \
+	if [ -f $$wiring.orig ]; then mv $$wiring.orig $$wiring; fi; \
+	[ $$rc -eq 0 ] && mkdir -p kraken_out/mem$(MEM) && cp out/lib/*/lib$(SIM).so kraken_out/mem$(MEM)/
+
+# Build every simulator for every memory-controller count (qflex picks kraken_out/mem<N>/ by the experiment's core count).
+kraken:
+ifndef MODE
+	$(error MODE is not set. Usage: make kraken MODE=debug|release)
+endif
+	rm -rf ./kraken_out && \
+	for mem in $(KRAKEN_MEM_COUNTS); do for sim in $(KRAKEN_SIMS); do $(MAKE) kraken-one SIM=$$sim MEM=$$mem MODE=$(MODE) || exit 1; done; done && \
 	rm -rf out
 
-flexus-build:
-ifndef MODE
-	$(error MODE is not set. Usage: make flexus-config MODE=debug|release)
-endif
-	conan build flexus -pr flexus/target/_profile/${MODE} --name=knottykraken -of ./out -b missing && \
-	conan build flexus -pr flexus/target/_profile/${MODE} --name=semikraken -of ./out -b missing && \
-	conan build flexus -pr flexus/target/_profile/${MODE} --name=phantomkraken -of ./out -b missing && \
-	conan export-pkg flexus -pr flexus/target/_profile/${MODE} --name=knottykraken -of ./out && \
-	conan export-pkg flexus -pr flexus/target/_profile/${MODE} --name=semikraken -of ./out && \
-	conan export-pkg flexus -pr flexus/target/_profile/${MODE} --name=phantomkraken -of ./out && \
-	make build-kraken
+# Kept as the name the docs use; builds the per-memory-controller variants.
+flexus-build: kraken
+
+# bxdb: the Rust checkpoint database linked by both QEMUs (--with-bxdb) and the `bxdb` CLI qflex copies into experiments.
+bxdb:
+	cargo build --manifest-path bxdb/Cargo.toml -p bxdb-core -p bxdb-util --release
 
 flexus-clean-build:
 ifndef MODE
@@ -87,14 +104,17 @@ endif
 	conan cache clean -v && \
 	conan remove -c "*"
 
-qemu-config:
+timing-qemu-config:
 ifndef MODE
-	$(error MODE is not set. Usage: make qemu-build MODE=debug|release)
+	$(error MODE is not set. Usage: make timing-qemu-build MODE=debug|release)
 endif
-	cd qemu && \
+	cd timing-qemu && \
 	./configure --target-list=aarch64-softmmu       \
 	--disable-docs                      \
 	--enable-capstone                   \
+	--enable-zstd                       \
+	--disable-werror                    \
+	--with-bxdb=$(PWD)/bxdb             \
 	--enable-slirp                      \
 	--enable-libqflex                   \
 	--enable-snapvm-external            \
@@ -105,35 +125,35 @@ endif
 	
 # TODO this still has some config in it, move it to speed up building
 
-qemu-move-files:
-	rm -rf ./qemu-saved && \
-	mkdir -p qemu-saved && \
-	cp -r ./qemu/pc-bios ./qemu-saved/pc-bios && \
-	cp -r ./qemu/build ./qemu-saved/build
+timing-qemu-move-files:
+	rm -rf ./timing-qemu-saved && \
+	mkdir -p timing-qemu-saved && \
+	cp -r ./timing-qemu/pc-bios ./timing-qemu-saved/pc-bios && \
+	cp -r ./timing-qemu/build ./timing-qemu-saved/build
 
 
 
-qemu-ninja:
-	cd qemu && \
+timing-qemu-ninja:
+	cd timing-qemu && \
 	ninja -C build && \
 	cd .. && \
-	make qemu-move-files
+	make timing-qemu-move-files
 
-# TODO check if it can be replaced with qemu-ninja
-qemu-build:
-	make -C qemu -j && \
-	make qemu-move-files
+# TODO check if it can be replaced with timing-qemu-ninja
+timing-qemu-build:
+	make -C timing-qemu -j && \
+	make timing-qemu-move-files
 
-parallel-qemu-config:
-	cd parallel-qemu && \
-	./configure --target-list=aarch64-softmmu --disable-gtk --enable-capstone && \
+fw-qemu-config:
+	cd fw-qemu && \
+	./configure --target-list=aarch64-softmmu --disable-gtk --enable-capstone --enable-zstd --disable-werror --with-bxdb=$(PWD)/bxdb && \
 	cd ..
 
-parallel-qemu-build:
-	cd parallel-qemu && \
+fw-qemu-build:
+	cd fw-qemu && \
   	ninja -C build && \
 	cd .. && \
-	rm -rf parallel-qemu-saved  && mkdir -p parallel-qemu-saved && \
-	cp -r parallel-qemu/build parallel-qemu-saved/build && \
-	cp -r parallel-qemu/pc-bios parallel-qemu-saved/pc-bios && \
-	mv parallel-qemu-saved/build/pc-bios parallel-qemu-saved/pc-bios
+	rm -rf fw-qemu-saved  && mkdir -p fw-qemu-saved && \
+	cp -r fw-qemu/build fw-qemu-saved/build && \
+	cp -r fw-qemu/pc-bios fw-qemu-saved/pc-bios && \
+	mv fw-qemu-saved/build/pc-bios fw-qemu-saved/pc-bios

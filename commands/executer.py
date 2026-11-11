@@ -42,7 +42,7 @@ class Executor(abc.ABC):
     # this to True.
     SUPPORTS_INTERACTIVE: bool = False
 
-    # True for parallel-qemu phases (boot/load/init/fw) whose PDES exit path hangs the peer; False for vanilla-qemu run-* (proper exit handshake).
+    # True for fw-qemu phases (boot/load/init/fw) whose PDES exit path hangs the peer; False for vanilla-qemu run-* (proper exit handshake).
     NEEDS_PDES_PEER_KILL: bool = True
 
     # Optional progress channel (a multiprocessing.Queue). Set on the top-level command; forked child
@@ -100,9 +100,9 @@ class Executor(abc.ABC):
         time.sleep(seconds)
 
     def _kill_peer_qemus(self, sentinel_dir: str) -> None:
-        # TODO multi-node teardown bug: parallel-qemu's PDES exit handling leaves
+        # TODO multi-node teardown bug: fw-qemu's PDES exit handling leaves
         # peer nodes hanging after one node quits. Fix in
-        # parallel-qemu/net/pdes-engine.c so this workaround can be removed.
+        # fw-qemu/net/pdes-engine.c so this workaround can be removed.
         # Symmetric — every leaf (not just master) pkills its peers on exit so
         # neither side gets stuck waiting for the other in PDES sync.
         #

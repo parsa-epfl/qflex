@@ -41,7 +41,7 @@ def start_docker(
     Start a Docker container with the QFlex environment.
 
     The folder to mount comes from --mounting-folder, or — when that's omitted —
-    from the resolved mounting_folder of the --config YAML (same loader the
+    from the resolved working_folder of the --config YAML (same loader the
     pipeline uses), so the mount stays a single source of truth in the YAML.
 
     Default mode: interactive (`-it /bin/bash`) — drops you into a shell.
@@ -54,7 +54,7 @@ def start_docker(
         if config is None:
             raise typer.BadParameter("provide --mounting-folder or --config/-c")
         from dep_injection.builder import build_experiment_context
-        mounting_folder = build_experiment_context(config).mounting_folder
+        mounting_folder = build_experiment_context(config).working_folder
     docker_executor = DockerStarter(
         mounting_folder=mounting_folder,
         debug=debug,

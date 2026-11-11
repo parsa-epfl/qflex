@@ -6,7 +6,7 @@ Parity diff between two labels of the same experiment (read-only, host-side) —
 Per node, the level selects which outputs must match byte-for-byte:
   timing  — `run/partition_<P>/result_<i>/all.measurement.*.log` (one idx, one partition, or all)
   result  — `timing.csv` (sorted), `core_info_new.csv`, `REQUIRED_SAMPLE_SIZE`
-  fw      — snapshot name set, `snapshot_*.loc`, `snapshot_*_in_flight.json`, `.uarch/statistics.csv`
+  fw      — snapshot name set, `snapshot_*.bxdb-meta`, `snapshot_*_in_flight.json`, `.uarch/statistics.csv`
             minus its host-timestamp column, and the `snapshot_*` qcow2 tag VM-clocks
   tag     — a named checkpoint (booted / loaded / init_warmed): qcow2 VM-clock + `<name>_in_flight.json`
 `run/core_info.csv` (the input IPNS) is checked at every level. Exit 1 on any difference.
@@ -94,7 +94,7 @@ def check_result(r: str, c: str, diffs: list):
 def check_fw(ref, cand, diffs: list):
     r, c = ref.get_experiment_folder_address(), cand.get_experiment_folder_address()
     compare_sets("fw snapshot_*.state.zstd", by_name(r, "snapshot_*.state.zstd"), by_name(c, "snapshot_*.state.zstd"), diffs, content=False)
-    compare_sets("fw snapshot_*.loc", by_name(r, "snapshot_*.loc"), by_name(c, "snapshot_*.loc"), diffs, content=True)
+    compare_sets("fw snapshot_*.bxdb-meta", by_name(r, "snapshot_*.bxdb-meta"), by_name(c, "snapshot_*.bxdb-meta"), diffs, content=True)
     compare_sets("fw snapshot_*_in_flight.json", by_name(r, "snapshot_*_in_flight.json"), by_name(c, "snapshot_*_in_flight.json"), diffs, content=True)
     ru, cu = by_name(r, "snapshot_*.uarch"), by_name(c, "snapshot_*.uarch")
     bad = [n for n in sorted(set(ru) & set(cu)) if stats_rows(f"{ru[n]}/statistics.csv") != stats_rows(f"{cu[n]}/statistics.csv")]
