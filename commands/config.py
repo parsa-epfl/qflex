@@ -1,26 +1,35 @@
 from typing import Annotated, List, Optional
 
 from pydantic import BaseModel, Field, PrivateAttr
+import json
 import os
+import subprocess
+import sys
 import pandas
 
 
 from .host import Host, SMTHost, HOSTS, HostType
 from .workload import Workload, create_workload
 from .nic import NicLink
+from .prebuilt import get_prebuilt_folder, load_prebuilt_config, parse_memory_gb
 
 # TODO double check all the parameters and their descriptions
 # TODO check all the variables to match with the variables in templates
 # For anyone checking this with old scripts, all worklaod, and core information is combined into the cli, as it's part of the CLI paramers now
 
+def get_images_folder(working_folder: str) -> str:
+    """Default images folder: disks created with create-base-image, and prebuilt workloads in prebuilt/<id>."""
+    return os.path.join(os.path.abspath(working_folder), "images")
+
+
 def get_experiment_folder_address(
-    mounting_folder: str,
+    working_folder: str,
     experiment_name: str
 ) -> str:
     # Pure path computation — no filesystem side effects. The folder is
     # materialised by ExperimentContext.set_up_folders() (called from the
     # executor's leaf branch via prepare_for_execution()).
-    return os.path.abspath(f'{mounting_folder}/experiments/{experiment_name}')
+    return os.path.abspath(f'{working_folder}/experiments/{experiment_name}')
 
 # TODO move simulation context to a separate folder
 class SimulationContext(BaseModel):
@@ -41,6 +50,14 @@ class SimulationContext(BaseModel):
     is_parallel: bool = Field(default=True, description="whether the simulation is parallel or not")
     check_period_quantum_coeff: float = Field(default=53.0, description="Coefficient to determine the check period based on quantum size")
     use_cd_rom: bool = Field(default=False, description="Whether to use a CD-ROM for initial setup.")
+
+def get_qemu_nic_option(network: str) -> str:
+    if 'none' == network.strip().lower():
+        return "-nic none"
+    elif 'user' == network.strip().lower():
+        return "-nic user,model=virtio-net-pci"
+    else:
+        raise ValueError("Unsupported network type. Supported types are 'none' and 'user'.")
 
 def create_simulation_context(
     core_count: int,
@@ -67,12 +84,7 @@ def create_simulation_context(
     else:
         raise ValueError("Unsupported core count")
 
-    if 'none' == network.strip().lower():
-        network = "-nic none"
-    elif 'user' == network.strip().lower():
-        network = "-nic user,model=virtio-net-pci"
-    else:
-        raise ValueError("Unsupported network type. Supported types are 'none' and 'user'.")
+    network = get_qemu_nic_option(network)
     return SimulationContext(
         core_count=core_count,
         doubled_vcpu=doubled_vcpu,
@@ -100,15 +112,16 @@ class ExperimentContext(BaseModel):
     """
     experiment_name: str = Field(description="Name of the experiment")
     # TODO move image name to the workload section
-    image_folder: str = Field(description="Address of the image to use")
+    image_folder: str = Field(description="Folder holding the images; defaults to <working_folder>/images")
     image_name: str = Field(description="Name of the image to use")
     original_image_name: str = Field(default="", description="Optional pristine source image. Single-node only: when image_name doesn't exist yet, it's copied from this. Multi-node bakes per-node copying in (copy_image_for_node / parent_image_name), so this is ignored there.")
     simulation_context: SimulationContext = Field(description="Simulation context containing detailed configuration")
     host: Host | SMTHost = Field(description="Host configuration")
     workload: Workload = Field(description="Workload configuration")
-    mounting_folder: str = Field(default=".", description="Base working directory of qflex. use for shared folders")
+    working_folder: str = Field(default=".", description="Working folder of qflex, holding experiments/ (and images/ unless image_folder is set)")
     use_image_directly: bool = Field(default=False, description="Whether to use the image directly from image folder instead of copying it to experiments folder")
     loadvm_name: str = Field(default="", description="Name of the loadvm to use in QEMU, optional")
+    prebuilt_workload: str = Field(default="", description="ID of a prebuilt workload (e.g. 16c/dc) to start the experiment from, see ./qflex image list.")
     use_gdb: bool = Field(default=False, description="Wrap the qemu invocation in `gdb -ex run --args ...`. Defaults to False so leaves run qemu directly and don't depend on gdb's interactive prompt handling on segfault; opt in (e.g. in a debug YAML) when you actually want the gdb wrap.")
     binaries_folder: str = Field(default="", description="Folder holding qemu-system-aarch64 (FW/parallel) and vanilla-qemu-system-aarch64 (timing) that override the ./*-saved/build/ binaries in run/. Written per label by `make stash-build`; empty = use the -saved trees.")
     extra_qemu_args: str = Field(default="", description="Verbatim extra arguments appended to the qemu command line of every phase (e.g. '-d nochain,int' for an interrupt trace). Empty = unchanged cmdline.")
@@ -228,8 +241,8 @@ class ExperimentContext(BaseModel):
                 shm_names.append(f"{prefix}pdes_{me}_to_{peer}"+partition_str+idx_str)
         return shm_names
 
-    def get_mounting_folder(self) -> str:
-        return self.mounting_folder
+    def get_working_folder(self) -> str:
+        return self.working_folder
 
     def get_experiment_folder_address(self) -> str:
         """
@@ -237,7 +250,7 @@ class ExperimentContext(BaseModel):
         """
         # TODO add some more document on how the folder structure works and why this is good that these folders get repeated for each experiment as it keeps them isolated and easy to copy and move
         # TODO clean this up later, but done this for when need to make a directory but don't have the full context
-        return get_experiment_folder_address(self.get_mounting_folder(), self.experiment_name)
+        return get_experiment_folder_address(self.get_working_folder(), self.experiment_name)
 
     def get_group_experiment_folder_address(self) -> str:
         """Group's experiment folder. For a sub-experiment leaf this is the
@@ -276,8 +289,75 @@ class ExperimentContext(BaseModel):
 
         return new_address, new_file_name
 
+    def get_prebuilt_record_address(self) -> str:
+        """config.json of the prebuilt workload the experiment was set up from (absent otherwise)."""
+        return f"{self.get_experiment_folder_address()}/run/prebuilt.json"
+
+    def set_up_prebuilt_image(self):
+        """
+        Sets the experiment up from a prebuilt workload (./qflex image pull). The first command copies the
+        disk into run/ (the experiment writes snapshot entries into it) and links the read-only base.zstd;
+        the choice is recorded in run/prebuilt.json, so later commands keep using run/root.qcow2 and ignore
+        --image-name.
+        """
+        run = f"{self.get_experiment_folder_address()}/run"
+        record = self.get_prebuilt_record_address()
+        if os.path.exists(record):
+            with open(record) as f:
+                config = json.load(f)
+            if self.prebuilt_workload and self.prebuilt_workload != config["id"]:
+                raise ValueError(f"Error: experiment {self.experiment_name} was set up from prebuilt workload {config['id']}, not {self.prebuilt_workload}.")
+            self.prebuilt_workload = config["id"]
+            self.validate_prebuilt_config(config)
+        else:
+            if self.use_image_directly:
+                raise ValueError("Error: --prebuilt-workload cannot be combined with --use-image-directly.")
+            source = get_prebuilt_folder(self.image_folder, self.prebuilt_workload)
+            if not os.path.isfile(f"{source}/config.json"):
+                raise FileNotFoundError(f"Error: prebuilt workload {self.prebuilt_workload} not found in {source}. Download it with `./qflex image pull {self.prebuilt_workload} --working-folder {self.working_folder}`.")
+            config = load_prebuilt_config(source)
+            self.validate_prebuilt_config(config)
+            os.makedirs(run, exist_ok=True)
+            for file in ["root.qcow2", "base.zstd"]:
+                if os.path.lexists(f"{run}/{file}"):
+                    raise FileExistsError(f"Error: {run}/{file} already exists; the experiment was already set up from another image. Use a new --experiment-name.")
+            print(f"Copying {source}/root.qcow2 to {run}/root.qcow2 ...")
+            # The downloaded files are read-only; reflink makes the copy free on filesystems that support it.
+            subprocess.run(["cp", "--reflink=auto", f"{source}/root.qcow2", f"{run}/root.qcow2.part"], check=True)
+            os.chmod(f"{run}/root.qcow2.part", 0o644)
+            os.replace(f"{run}/root.qcow2.part", f"{run}/root.qcow2")
+            # base.zstd is only read by -loadvm base, so all experiments share the downloaded file.
+            os.symlink(f"{source}/base.zstd", f"{run}/base.zstd")
+            with open(record, "w") as f:
+                json.dump({"id": self.prebuilt_workload, **config}, f, indent=2)
+        self.image_name = "root.qcow2"
+        self.image_address = f"{run}/root.qcow2"
+        if not self.loadvm_name:
+            self.loadvm_name = "base"
+
+    def validate_prebuilt_config(self, config: dict):
+        """The base snapshot only restores on the machine it was taken with."""
+        sim = self.simulation_context
+        cpu_cores = sim.core_count * (2 if sim.doubled_vcpu else 1)
+        expected = {
+            "core count (--core-count)": (config["measured_core_count"], sim.core_count),
+            "vCPU count (--core-count, --doubled-vcpu)": (config["cpu_cores"], cpu_cores),
+            "memory (--memory-gb)": (parse_memory_gb(config["memory"]), sim.memory_gb),
+            "network (--network)": (get_qemu_nic_option(config["network_card"]), sim.qemu_nic),
+        }
+        mismatches = [f"  {name}: prebuilt {want}, experiment {got}" for name, (want, got) in expected.items() if want != got]
+        if mismatches:
+            raise ValueError(
+                f"Error: the experiment does not match prebuilt workload {self.prebuilt_workload}:\n" + "\n".join(mismatches)
+                + "\nThese settings are read from the workload's config.json: remove --core-count, --doubled-vcpu, --memory-gb and --network."
+            )
+
     def set_up_image(self):
 
+        # A prebuilt workload brings its own disk + base snapshot into run/ (single-node, no per-node copies).
+        if self.prebuilt_workload or os.path.exists(self.get_prebuilt_record_address()):
+            self.set_up_prebuilt_image()
+            return
         self.seed_image_address = f"{self.image_folder}/{self.seed_image_name}"
         if self.use_image_directly:
             self.image_address = f"{self.image_folder}/{self.image_name}"
@@ -337,10 +417,8 @@ class ExperimentContext(BaseModel):
     def set_up_folders(self):
         # TODO go through all the files being copied with shanqing
 
-        if not os.path.exists(f"{self.get_mounting_folder()}/experiments"):
-            os.makedirs(f"{self.get_mounting_folder()}/experiments", exist_ok=False)
-        if not os.path.exists(f"{self.get_mounting_folder()}/images"):
-            os.makedirs(f"{self.get_mounting_folder()}/images", exist_ok=False)
+        if not os.path.exists(f"{self.get_working_folder()}/experiments"):
+            os.makedirs(f"{self.get_working_folder()}/experiments", exist_ok=False)
         if not os.path.exists(self.get_experiment_folder_address()):
             os.makedirs(self.get_experiment_folder_address(), exist_ok=False)
         if not os.path.exists(f"{self.image_folder}"):
@@ -622,27 +700,52 @@ class ExperimentContext(BaseModel):
         
 
 
+def find_prebuilt_config(working_folder: str, image_folder: str, experiment_name: str, prebuilt_workload: str) -> dict | None:
+    """
+    config.json of the prebuilt workload of the experiment: run/prebuilt.json once the experiment is set up
+    (so later commands do not need prebuilt_workload), else the downloaded one. None without a prebuilt workload.
+    """
+    record = f"{working_folder}/experiments/{experiment_name}/run/prebuilt.json"
+    if os.path.exists(record):
+        with open(record) as f:
+            config = json.load(f)
+        # The experiment keeps the config.json it was set up with; tell the user when the download changed since.
+        source = get_prebuilt_folder(image_folder, config["id"])
+        if os.path.isfile(f"{source}/config.json") and load_prebuilt_config(source) != {k: v for k, v in config.items() if k != "id"}:
+            print(f"Warning: {record} differs from {source}/config.json, which changed after the experiment was set up. "
+                  f"The experiment keeps using {record}; start a new experiment to use the new config.json.", file=sys.stderr)
+        return config
+    if not prebuilt_workload:
+        return None
+    source = get_prebuilt_folder(image_folder, prebuilt_workload)
+    if not os.path.isfile(f"{source}/config.json"):
+        raise FileNotFoundError(f"Error: prebuilt workload {prebuilt_workload} not found in {source}. Download it with `./qflex image pull {prebuilt_workload} --working-folder {working_folder}`.")
+    return load_prebuilt_config(source)
+
+
 def create_experiment_context(
-    core_count: Annotated[int, Field(description="Number of CPU cores for the VM.")],
     quantum_size: Annotated[int, Field(description="Quantum size for the simulator in nanoseconds.")],
-    doubled_vcpu: Annotated[bool, Field(description="Double the number of CPU cores for the client.")],
     llc_size_per_tile_mb: Annotated[int, Field(description="LLC size per tile in MB.")],
     is_parallel: Annotated[bool, Field(description="Whether the simulation is parallel or not.")],
-    network: Annotated[str, Field(description="Network mode, either user or none, this is in addition to connecting to internet and other nodes that are there by default.")],
-    memory_gb: Annotated[int, Field(description="Memory size for the VM in GB.")],
     # Host section:
     host_name: Annotated[str, Field(description="Host name, used to create initial ipns file.")],
     # Workload section:
-    workload_name: Annotated[str, Field(description="Workload name.")],
     primary_core_start: Annotated[int, Field(description="Starting core for primary workload.")],
     is_consolidated: Annotated[bool, Field(description="Whether the workload is consolidated or not.")],
     primary_ipc: Annotated[float, Field(description="Target IPC for primary workload.")],
     population_seconds: Annotated[float, Field(description="Population size for the workload in seconds.")],
+    # Machine and workload: read from the config.json of --prebuilt-workload when not given
+    core_count: Annotated[Optional[int], Field(description="Number of simulated cores. Default with prebuilt_workload: from its config.json.")] = None,
+    doubled_vcpu: Annotated[Optional[bool], Field(description="Double the vCPUs for the client (phantom cores). Default with prebuilt_workload: from its config.json.")] = None,
+    network: Annotated[Optional[str], Field(description="Network mode, either user or none, this is in addition to connecting to internet and other nodes that are there by default. Default with prebuilt_workload: from its config.json.")] = None,
+    memory_gb: Annotated[Optional[int], Field(description="Memory size for the VM in GB. Default with prebuilt_workload: from its config.json.")] = None,
+    workload_name: Annotated[Optional[str], Field(description="Workload name. Default with prebuilt_workload: from its config.json.")] = None,
+    prebuilt_workload: Annotated[str, Field(description="Start from a prebuilt workload, e.g. 16c/dc (see ./qflex image list; download it with ./qflex image pull). The first command copies its disk into the experiment's run folder; later commands reuse it. loadvm_name defaults to base.")] = "",
     secondary_core_start: Annotated[int, Field(description="Starting core for secondary workload. Only used if consolidated is True.")] = -1,
     secondary_ipc: Annotated[float, Field(description="Target IPC for secondary workload. Only used if consolidated is True.")] = 0.0,
     phantom_cpu_ipc: Annotated[float, Field(description="Target IPC for phantom CPU. This is used for the client in the same node. Only used in double core mode.")] = -1.0,
     # experiment sections
-    image_folder: Annotated[str, Field(description="Folder where images are stored.")] = "./images",
+    image_folder: Annotated[str, Field(description="Folder where images are stored. Empty = <working_folder>/images.")] = "",
     experiment_name: Annotated[str, Field(description="Name of the experiment. Used for organizing output files.")] = "default-experiment",
     image_name: Annotated[str, Field(description="Name of the image file to load.")] = "root.qcow2",
     original_image_name: Annotated[str, Field(description="Optional pristine source image (settable via CLI --original-image-name or YAML). Single-node only: when image_name doesn't exist in image_folder yet, it's copied from this. Multi-node bakes per-node copying in (copy_image_for_node / parent_image_name), so this is ignored there.")] = "",
@@ -652,7 +755,7 @@ def create_experiment_context(
     binaries_folder: Annotated[str, Field(description="Folder with qemu-system-aarch64 + vanilla-qemu-system-aarch64 that override the ./*-saved/build/ binaries (parity harness: `make stash-build LABEL=...`). Empty = use the -saved trees.")] = "",
     extra_qemu_args: Annotated[str, Field(description="Verbatim extra qemu arguments appended to every phase's qemu command line (e.g. '-d nochain,int'). Empty = unchanged.")] = "",
     pdes_nic_opts: Annotated[str, Field(description="Verbatim options appended to every PDES virtio-net-pci -device clause (e.g. ',ioeventfd=off,tx=timer,x-txtimer=0'). Empty = unchanged.")] = "",
-    mounting_folder: Annotated[str, Field(description="Mounting directory where the experiment folders will be created.")] = ".",
+    working_folder: Annotated[str, Field(description="Working folder of qflex: experiments are created in <working_folder>/experiments (and images are kept in <working_folder>/images unless image_folder is set).")] = ".",
     check_period_quantum_coeff: Annotated[float, Field(description="Coefficient to determine the check period based on quantum size. The value multiplied by quantum size to get check period.")] = 53.0,
     use_cd_rom: Annotated[bool, Field(description="Whether to use a CD-ROM for initial setup.")] = False,
     machine_freq_ghz: Annotated[float, Field(description="Machine frequency in GHz.")] = 2.0,
@@ -732,11 +835,26 @@ def create_experiment_context(
             assert net_devs in ['e1000', 'virtio-net-pci'], "pdes_net_devs values must be either 'e1000' or 'virtio-net-pci'"
     
     # TODO check this to make sure it doesn't have edge cases
-    mounting_folder = os.path.abspath(mounting_folder)
-    image_folder = os.path.abspath(image_folder)
+    working_folder = os.path.abspath(working_folder)
+    image_folder = os.path.abspath(image_folder) if image_folder else get_images_folder(working_folder)
+
+    # A prebuilt workload describes its machine and workload; given values take precedence
+    # (set_up_prebuilt_image rejects machine values that do not match the snapshot).
+    config = find_prebuilt_config(working_folder, image_folder, experiment_name, prebuilt_workload)
+    if config is not None:
+        measured = config["measured_core_count"]
+        core_count = measured if core_count is None else core_count
+        doubled_vcpu = config["cpu_cores"] == 2 * measured if doubled_vcpu is None else doubled_vcpu
+        network = config["network_card"] if network is None else network
+        memory_gb = parse_memory_gb(config["memory"]) if memory_gb is None else memory_gb
+        workload_name = workload_name or config["workload"]
+    missing = [name for name, value in [("core_count", core_count), ("doubled_vcpu", doubled_vcpu),
+                                        ("network", network), ("memory_gb", memory_gb)] if value is None]
+    if not is_group and missing:
+        raise ValueError(f"Error: missing {', '.join(missing)} (required without prebuilt_workload).")
 
     workload = create_workload(
-        workload_name=workload_name,
+        workload_name=workload_name or "workload",
         primary_core_start=primary_core_start,
         secondary_core_start=secondary_core_start,
         is_consolidated=is_consolidated,
@@ -796,10 +914,11 @@ def create_experiment_context(
         simulation_context=simulation_context,
         host=host,
         workload=workload,
-        mounting_folder=mounting_folder,
+        working_folder=working_folder,
         use_image_directly=use_image_directly,
         image_address="", # will be set up during initialization based on other parameters
         loadvm_name=loadvm_name,
+        prebuilt_workload=prebuilt_workload,
         use_gdb=use_gdb,
         binaries_folder=binaries_folder,
         extra_qemu_args=extra_qemu_args,

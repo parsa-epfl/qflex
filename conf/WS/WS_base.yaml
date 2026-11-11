@@ -15,7 +15,7 @@ _leaf_defaults:
   host_name: ZEN3
   workload_name: web-search
   image_folder: /mnt/sdc/multi-node/image-1c/ws/
-  mounting_folder: /mnt/sdc/multi-node/
+  working_folder: /mnt/sdc/multi-node/
   image_name: root.qcow2
   use_image_directly: true
   sample_size: 500

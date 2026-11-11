@@ -1,7 +1,7 @@
 """Shared pytest fixtures + helpers used by every test file under tests/.
 
 * The dry-run side: `parse_dry_run_blocks`, `DryRunBlock`, `capture_dry_run_stdout`,
-  `mock_mounting_folder`, `multi_context`, `pin_per_sub`, `assert_two_node_master_first`.
+  `mock_working_folder`, `multi_context`, `pin_per_sub`, `assert_two_node_master_first`.
 * The real-run side: `dev_container` session fixture (start/stop the
   `qflex_test` container via `./dep`) plus `_docker_available`, `_qflex_image_present`
   and `_exec_in_container` so test_chained_pipeline.py / test_dev_*.py / test_boot_login_bootstrap.py files can share them.
@@ -41,7 +41,7 @@ def real_run_mounting() -> str:
     if override:
         return override
     from dep_injection.builder import build_experiment_context
-    return build_experiment_context(os.path.join(REPO_ROOT, REAL_RUN_CONFIG)).mounting_folder
+    return build_experiment_context(os.path.join(REPO_ROOT, REAL_RUN_CONFIG)).working_folder
 
 
 @dataclass
@@ -224,8 +224,8 @@ def assert_two_node_master_first(blocks, leaf_cls_name: str,
 
 
 @pytest.fixture
-def mock_mounting_folder(tmp_path):
-    """Per-test temp mounting folder pre-populated with the artifacts each phase
+def mock_working_folder(tmp_path):
+    """Per-test temp working folder pre-populated with the artifacts each phase
     needs: per-node experiment folders + a few partitions/snapshots for the
     timing-phase tests + the result-phase trigger files."""
     mf = str(tmp_path)
@@ -255,39 +255,39 @@ def mock_mounting_folder(tmp_path):
     return mf
 
 
-def _multi_context_overrides(mock_mounting_folder):
+def _multi_context_overrides(mock_working_folder):
     return {
         "experiment_context": {
-            "mounting_folder": mock_mounting_folder,
-            "image_folder": mock_mounting_folder,
+            "working_folder": mock_working_folder,
+            "image_folder": mock_working_folder,
         },
         "experiment_context_node_0": {
-            "mounting_folder": mock_mounting_folder,
-            "image_folder": mock_mounting_folder,
+            "working_folder": mock_working_folder,
+            "image_folder": mock_working_folder,
         },
         "experiment_context_node_1": {
-            "mounting_folder": mock_mounting_folder,
-            "image_folder": mock_mounting_folder,
+            "working_folder": mock_working_folder,
+            "image_folder": mock_working_folder,
         },
     }
 
 
 @pytest.fixture
-def multi_context(mock_mounting_folder):
-    """Build the multi.yaml ExperimentContext rooted at the temp mounting folder."""
+def multi_context(mock_working_folder):
+    """Build the multi.yaml ExperimentContext rooted at the temp working folder."""
     from dep_injection.builder import build_experiment_context
     return build_experiment_context("tests/realrun/multi.yaml",
-                                    component_overrides=_multi_context_overrides(mock_mounting_folder))
+                                    component_overrides=_multi_context_overrides(mock_working_folder))
 
 
 @pytest.fixture
-def multi_context_for_phase(mock_mounting_folder):
+def multi_context_for_phase(mock_working_folder):
     """Factory: returns build_experiment_context(...) with the phase overlay
     applied for the given cmd_name. Use this in tests that need to exercise
     per-phase YAML knobs (sample_size, warming_ratio, measurement_ratio, ...)
     that production reaches via the loader's _apply_phase_overlay path."""
     from dep_injection.builder import build_experiment_context
-    overrides = _multi_context_overrides(mock_mounting_folder)
+    overrides = _multi_context_overrides(mock_working_folder)
 
     def _build(cmd_name: str):
         return build_experiment_context("tests/realrun/multi.yaml",
@@ -441,7 +441,7 @@ def dev_container():
     a user running `./dep start-docker --background` in another terminal isn't
     disturbed by the test suite.
 
-    Mounting folder is read from REAL_RUN_CONFIG's resolved mounting_folder;
+    Working folder is read from REAL_RUN_CONFIG's resolved working_folder;
     override via QFLEX_REAL_RUN_MOUNTING. Image variant defaults to --worm --debug
     (the user's standard); override via QFLEX_REAL_RUN_WORM / QFLEX_REAL_RUN_DEBUG.
 

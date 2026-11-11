@@ -15,6 +15,6 @@ _leaf_defaults:
   primary_ipc: 2.0
   primary_core_start: 0
   image_folder: /mnt/sdc/testing/
-  mounting_folder: /mnt/sdc/testing/
+  working_folder: /mnt/sdc/testing/
   image_name: root-single-node.qcow2
   use_image_directly: true

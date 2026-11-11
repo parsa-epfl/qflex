@@ -17,7 +17,7 @@ def ctx(tmp_path):
         core_count=1, quantum_size=1000, doubled_vcpu=False, llc_size_per_tile_mb=2,
         is_parallel=False, network="none", memory_gb=1, host_name="ZEN3",
         workload_name="web-search", primary_core_start=0, is_consolidated=False,
-        primary_ipc=2.0, population_seconds=1, mounting_folder=str(tmp_path),
+        primary_ipc=2.0, population_seconds=1, working_folder=str(tmp_path),
         experiment_name="tmpl-test",
     )
     os.makedirs(f"{c.get_experiment_folder_address()}/scripts", exist_ok=True)

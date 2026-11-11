@@ -3,7 +3,7 @@
 extends: ms-multi
 
 _leaf_defaults:
-  mounting_folder: /mnt/sdc/testing/parity/
+  working_folder: /mnt/sdc/testing/parity/
   image_folder: /mnt/sdc/testing/parity/images-latest/
   # The current build (no libqflex_step hunk, exit-gate fix, pdes_link_stats trace) = the one the 2-NIC run used;
   # builds/latest keeps the September stash the L5 parity run was made with.

@@ -30,7 +30,7 @@ _leaf_defaults:
   primary_ipc: 2.0
   primary_core_start: 0
   image_folder: {mf}
-  mounting_folder: {mf}
+  working_folder: {mf}
   image_name: root-single-node.qcow2
   use_image_directly: true
 """

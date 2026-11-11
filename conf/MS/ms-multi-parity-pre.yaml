@@ -3,7 +3,7 @@
 extends: ms-multi
 
 _leaf_defaults:
-  mounting_folder: /mnt/sdc/testing/parity/
+  working_folder: /mnt/sdc/testing/parity/
   image_folder: /mnt/sdc/testing/parity/images-pre/
   binaries_folder: /mnt/sdc/testing/parity/builds/pre
   # Determinism: virtio-net TX on a VIRTUAL timer + no ioeventfd (see tmp-non-det.md). Every phase.

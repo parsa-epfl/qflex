@@ -15,7 +15,7 @@ _leaf_defaults:
   host_name: ZEN3
   workload_name: media-streaming
   image_folder: /mnt/sdb/multi-node-experiments/image-1c/ms/
-  mounting_folder: /mnt/sdb/multi-node-experiments/
+  working_folder: /mnt/sdb/multi-node-experiments/
   image_name: root.qcow2
   use_image_directly: true
   sample_size: 500

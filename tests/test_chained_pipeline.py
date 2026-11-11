@@ -909,9 +909,9 @@ def test_10_result_aggregates_to_core_info_csv(dev_container):
     top = build_experiment_context(
         "tests/realrun/dc-multi.yaml",
         component_overrides={
-            "experiment_context": {"mounting_folder": mounting, "image_folder": mounting},
-            "experiment_context_node_0": {"mounting_folder": mounting, "image_folder": mounting},
-            "experiment_context_node_1": {"mounting_folder": mounting, "image_folder": mounting},
+            "experiment_context": {"working_folder": mounting, "image_folder": mounting},
+            "experiment_context_node_0": {"working_folder": mounting, "image_folder": mounting},
+            "experiment_context_node_1": {"working_folder": mounting, "image_folder": mounting},
         },
     )
     sub_ctxs = top.sub_experiments

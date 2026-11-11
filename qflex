@@ -19,6 +19,10 @@ from commands.remove_experiment import RemoveExperiment
 from commands.statistical_sample import StatisticalSampleCommand
 from commands.simulate import SimulateCommand
 from commands.generate_test_communication import GenerateTestCommunication
+from commands import prebuilt
+from commands.config import get_images_folder
+from rich.console import Console
+from rich.table import Table
 from typer_inputs.config_wrapper import data_class_wrap
 
 app = typer.Typer(
@@ -388,6 +392,71 @@ def multi(
     )
     multi_executor.execute(to_stdio=True, run_in_background=False)
     
+
+
+image_app = typer.Typer(help="List and download prebuilt workloads (disk + base snapshot), to start experiments directly from initialize with prebuilt_workload.")
+app.add_typer(image_app, name="image")
+
+WorkingFolderOption = Annotated[str, typer.Option(help="Working folder: prebuilt workloads are kept in <working-folder>/images/prebuilt (or in --image-folder).")]
+ImageFolderOption = Annotated[str, typer.Option(help="Images folder; empty = <working-folder>/images (the image_folder of the experiment).")]
+CatalogUrlOption = Annotated[str, typer.Option(help="Base URL of the prebuilt workload bucket (or set QFLEX_PREBUILT_URL).")]
+
+
+def _images_folder(working_folder: str, image_folder: str) -> str:
+    return image_folder or get_images_folder(working_folder)
+
+
+def print_prebuilt_table(catalog: list[prebuilt.PrebuiltWorkload], image_folder: str, numbered: bool = False):
+    table = Table()
+    if numbered:
+        table.add_column("#", justify="right")
+    for column in ["ID", "root.qcow2", "base.zstd", "Total", "Downloaded"]:
+        table.add_column(column, justify="left" if column == "ID" else "right")
+    for i, w in enumerate(catalog):
+        row = [w.id] + [f"{size / 1e9:.1f} GB" for size in (w.sizes["root.qcow2"], w.sizes["base.zstd"], w.total_size)]
+        row.append("yes" if prebuilt.is_downloaded(image_folder, w.id) else "")
+        table.add_row(*([str(i + 1)] if numbered else []) + row)
+    Console().print(table)
+
+
+@image_app.command("list")
+def image_list(
+    working_folder: WorkingFolderOption = ".",
+    image_folder: ImageFolderOption = "",
+    url: CatalogUrlOption = prebuilt.PREBUILT_URL,
+):
+    """
+    List the prebuilt workloads available online, and whether they are downloaded.
+    IDs are <core count>/<workload>, e.g. 16c/dc.
+    """
+    print_prebuilt_table(prebuilt.fetch_catalog(url), _images_folder(working_folder, image_folder))
+
+
+@image_app.command("pull")
+def image_pull(
+    workload_id: Annotated[str, typer.Argument(help="ID of the prebuilt workload, e.g. 16c/dc. Omit to choose from a list.")] = "",
+    working_folder: WorkingFolderOption = ".",
+    image_folder: ImageFolderOption = "",
+    url: CatalogUrlOption = prebuilt.PREBUILT_URL,
+):
+    """
+    Download a prebuilt workload to <images folder>/prebuilt/<id>. Interrupted downloads resume when pulled again.
+    """
+    folder = _images_folder(working_folder, image_folder)
+    catalog = prebuilt.fetch_catalog(url)
+    if workload_id:
+        workload = prebuilt.find_workload(catalog, workload_id)
+    else:
+        print_prebuilt_table(catalog, folder, numbered=True)
+        choice = typer.prompt("Number of the workload to download", type=int)
+        while not 1 <= choice <= len(catalog):
+            choice = typer.prompt(f"Enter a number between 1 and {len(catalog)}", type=int)
+        workload = catalog[choice - 1]
+    pulled = prebuilt.pull(workload, folder, url)
+    config = prebuilt.load_prebuilt_config(pulled)
+    print(f"Downloaded {workload.id} to {pulled}:")
+    print(f"  cpu_cores={config['cpu_cores']} measured_core_count={config['measured_core_count']} memory={config['memory']} network_card={config['network_card']}")
+    print(f"Start an experiment from it with prebuilt_workload: {workload.id} (YAML) or --prebuilt-workload {workload.id}")
 
 
 if __name__ == "__main__":

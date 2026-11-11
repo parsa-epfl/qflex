@@ -8,13 +8,13 @@ import shutil
 from .conftest import capture_dry_run_stdout, parse_dry_run_blocks
 
 
-def test_full_timing_two_nodes(multi_context_for_phase, mock_mounting_folder):
+def test_full_timing_two_nodes(multi_context_for_phase, mock_working_folder):
     from commands.full_timing import FullTimingCommand
     from commands.config import clone_experiment_context
 
     # The fixture pre-creates partitions for the run-* tests; full-timing's `partition 1` refuses if they exist.
     for sub_name in ("data-caching-comparison-node-0", "data-caching-comparison-node-1"):
-        run = f"{mock_mounting_folder}/experiments/{sub_name}/run"
+        run = f"{mock_working_folder}/experiments/{sub_name}/run"
         for p in os.listdir(run):
             if p.startswith("partition_"):
                 shutil.rmtree(f"{run}/{p}")

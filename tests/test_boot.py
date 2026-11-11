@@ -61,7 +61,7 @@ def test_boot_with_interaction_script_dry_run(multi_context):
     assert "port=55559,server=on,wait=off,telnet=on" in follower.bash
 
 
-def test_boot_with_login_ls_script_single_node(mock_mounting_folder, login_ls_script):
+def test_boot_with_login_ls_script_single_node(mock_working_folder, login_ls_script):
     """Path A using sample_scripts/login_and_ls.exp on a SINGLE-NODE config (single.yaml).
 
     No multi-node neighbors means is_multi_node() is False, so the auto-port
@@ -71,8 +71,8 @@ def test_boot_with_login_ls_script_single_node(mock_mounting_folder, login_ls_sc
     from dep_injection.builder import build_experiment_context as b
     e = b("tests/realrun/single.yaml", component_overrides={
         "experiment_context": {
-            "mounting_folder": mock_mounting_folder,
-            "image_folder": mock_mounting_folder,
+            "working_folder": mock_working_folder,
+            "image_folder": mock_working_folder,
             "experiment_name": "single_node_login_ls",
             "interaction_script": login_ls_script,
         }
