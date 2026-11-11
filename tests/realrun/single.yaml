@@ -5,5 +5,7 @@ components:
     _base_: _leaf_defaults
     experiment_name: data-caching-comparison
     doubled_vcpu: true
-    phantom_cpu_ipc: 2
+    groups:
+      - {name: data-caching, cores: "0-0", ipc: 2.0}
+      - {name: phantom, cores: "1-1", ipc: 2.0}
     image_name: root-single-node.qcow2

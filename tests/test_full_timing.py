@@ -50,6 +50,6 @@ def test_full_timing_two_nodes(multi_context_for_phase, mock_working_folder):
 
 def test_full_timing_cycles_default_is_population(multi_context_for_phase):
     sub = multi_context_for_phase("run_idx").sub_experiments[0]
-    expected = int(sub.workload.population * sub.workload.IPC_info.machine_freq_ghz) + 1
+    expected = int(sub.workload.population * sub.simulation_context.machine_freq_ghz) + 1
     assert sub.full_timing_total_cycles() == expected
     assert sub.model_copy(update={"full_timing_cycles": 123}).full_timing_total_cycles() == 124

@@ -37,7 +37,7 @@ class RunResultCommand(Executor):
         assert os.path.exists(f"{experiment_folder}/run_partitions.sh"), "Error: run_partitions.sh not found. Make sure partition command has been run."
 
         # TODO move all root old replica scripts to proper folders
-        freq_ghz = self.experiment_context.workload.IPC_info.machine_freq_ghz
+        freq_ghz = self.experiment_context.simulation_context.machine_freq_ghz
         # Pass the measurement window explicitly so the reporters never fall back to their
         # defaults' silent warming=2/measurement=1 assumption.
         measure_units = exp.measurement_ratio

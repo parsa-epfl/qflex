@@ -23,12 +23,8 @@ _leaf_defaults:
   is_parallel: true
   network: none
   memory_gb: 64
-  host_name: ZEN3
   workload_name: data-caching
   population_seconds: 5
-  is_consolidated: false
-  primary_ipc: 2.0
-  primary_core_start: 0
   image_folder: {mf}
   working_folder: {mf}
   image_name: root-single-node.qcow2

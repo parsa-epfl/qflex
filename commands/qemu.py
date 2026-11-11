@@ -239,7 +239,7 @@ class VanillaQemuArgParser(QemuCommonArgParser):
         single_step_command = f""" -singlestep -d nochain """
         log_command = f""" -D "qemu-timing.log" """
         lib_qflex_command = f""" -libqflex """
-        mode_command = f""" mode=timing,lib-path=../../lib/"{self.lib_name()}".so,cfg-path=../../cfg/timing.cfg,cycles={self.total_cycles}:{self.experiment_context.stat_interval_cycles},debug=crit,ckpt-path=./{self.snapshot_name}-flexus,freq={int(self.experiment_context.workload.IPC_info.machine_freq_ghz)} """
+        mode_command = f""" mode=timing,lib-path=../../lib/"{self.lib_name()}".so,cfg-path=../../cfg/timing.cfg,cycles={self.total_cycles}:{self.experiment_context.stat_interval_cycles},debug=crit,ckpt-path=./{self.snapshot_name}-flexus,freq={self.experiment_context.simulation_context.machine_freq_ghz:g} """
 
         qemu_args = base_args + \
         single_step_command + \

@@ -6,7 +6,6 @@ components:
     _base_: _leaf_defaults
     experiment_name: web-search-single-node-yaml-0-full-timing
     doubled_vcpu: false
-    phantom_cpu_ipc: -4
     latencies_ns_list: [1000000]
     syncs_list: ["false"]
     image_name: root-single-node-full-timing.qcow2

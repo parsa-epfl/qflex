@@ -20,5 +20,5 @@ class TimingLoader(ParameterLoader):
             "MEM_CONTROLLER_POSITIONS" : self.experiment_context.simulation_context.mem_controller_positions,
             # Flexus's EstimatedIPC is uint32_t and its lexical_cast rejects "4.0" — the set then
             # silently falls back to the wiring default (5). Render an int so the value lands.
-            "PHANTOM_CPU_IPC": int(round(self.experiment_context.workload.IPC_info.phantom_cpu_ipc)),
+            "PHANTOM_CPU_IPC": int(round(self.experiment_context.workload.phantom_ipc())),
         }

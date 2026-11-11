@@ -8,8 +8,7 @@ import sys
 import pandas
 
 
-from .host import Host, SMTHost, HOSTS, HostType
-from .workload import Workload, create_workload
+from .workload import Workload, CoreGroup, create_workload
 from .nic import NicLink
 from .prebuilt import get_prebuilt_folder, load_prebuilt_config, parse_memory_gb
 
@@ -50,6 +49,7 @@ class SimulationContext(BaseModel):
     is_parallel: bool = Field(default=True, description="whether the simulation is parallel or not")
     check_period_quantum_coeff: float = Field(default=53.0, description="Coefficient to determine the check period based on quantum size")
     use_cd_rom: bool = Field(default=False, description="Whether to use a CD-ROM for initial setup.")
+    machine_freq_ghz: float = Field(default=2.0, description="Frequency of the simulated cores in GHz, converts IPC to instructions per ns")
 
 def get_qemu_nic_option(network: str) -> str:
     if 'none' == network.strip().lower():
@@ -69,6 +69,7 @@ def create_simulation_context(
     memory_gb: int,
     check_period_quantum_coeff: float=53.0,
     use_cd_rom: bool=False,
+    machine_freq_ghz: float=2.0,
 ) -> SimulationContext:
     l2_way = 16
     if core_count == 64:
@@ -100,11 +101,19 @@ def create_simulation_context(
         is_parallel=is_parallel,
         check_period_quantum_coeff=check_period_quantum_coeff,
         use_cd_rom=use_cd_rom,
+        machine_freq_ghz=machine_freq_ghz,
     )
 
-class IPNSInfo(BaseModel):
-    core_index: int = Field(description="Index of the core")
-    ipns: float = Field(description="IPNs for the core")
+# IPC-model coefficient columns of core_info.csv, in the order fw-qemu parses them
+# (must match bx_coeff_t in fw-qemu/include/sysemu/asid-coeff.h).
+CORE_INFO_COEFF_COLUMNS = [
+    "bx_private_icache_miss_coeff",
+    "bx_private_dcache_miss_coeff",
+    "bx_shared_cache_miss_coeff",
+    "bx_bp_miss_coeff",
+    "bx_drain_store_buffer_coeff",
+    "bx_instruction_coeff",
+]
 
 class ExperimentContext(BaseModel):
     """
@@ -116,7 +125,6 @@ class ExperimentContext(BaseModel):
     image_name: str = Field(description="Name of the image to use")
     original_image_name: str = Field(default="", description="Optional pristine source image. Single-node only: when image_name doesn't exist yet, it's copied from this. Multi-node bakes per-node copying in (copy_image_for_node / parent_image_name), so this is ignored there.")
     simulation_context: SimulationContext = Field(description="Simulation context containing detailed configuration")
-    host: Host | SMTHost = Field(description="Host configuration")
     workload: Workload = Field(description="Workload configuration")
     working_folder: str = Field(default=".", description="Working folder of qflex, holding experiments/ (and images/ unless image_folder is set)")
     use_image_directly: bool = Field(default=False, description="Whether to use the image directly from image folder instead of copying it to experiments folder")
@@ -131,7 +139,6 @@ class ExperimentContext(BaseModel):
     copy_image_per_node: bool = Field(default=True, description="Whether to copy+rename the image to a per-node -node<N> file. The factory sets this False on a leaf that brought its own distinct image_name, so that image is used directly instead of being overwritten by the -node<N> copy.")
     parent_image_name: str = Field(default="", description="Parent (group) image_name, stamped onto an own-image leaf by the factory. Used as the source to copy into the leaf's own image_name when that per-node image file doesn't exist yet.")
     seed_image_address: str = Field(default="", description="Full address of the seed image to use. Set up during initialization based on other parameters.")
-    include_affinity: bool = Field(default=False, description="Whether or not generate affinity index in core_info.csv.")
     all_phantom_cores: bool = Field(default=False, description="If True, this whole node has zero detailed-modeled cores: every core advances at the phantom IPC instead of being warmed/timed. How it's realized depends on multi_modal.")
     multi_modal: bool = Field(default=True, description="Only meaningful when all_phantom_cores. True (default) = multi-fidelity: the phantom node runs a different binary (parallel qemu) with plugins dropped. False = uniform: the phantom node runs the same binary+plugins as every node, with all cores phantom (libphantomkraken in timing, worm warming zero cores in FW).")
     node_number: int = Field(default=-1, description="Node number in multi-node setup, -1 means single node. 0 is the master node.")
@@ -211,7 +218,7 @@ class ExperimentContext(BaseModel):
 
     def full_timing_total_cycles(self) -> int:
         # workload.population is ns; +1 as in run-idx so the last stats dump lands before Flexus stops.
-        return (self.full_timing_cycles or int(self.workload.population * self.workload.IPC_info.machine_freq_ghz)) + 1
+        return (self.full_timing_cycles or int(self.workload.population * self.simulation_context.machine_freq_ghz)) + 1
 
     def get_partition_folder(self) -> str:
         if self.partition_number < 0:
@@ -611,49 +618,15 @@ class ExperimentContext(BaseModel):
         # caller that bypasses prepare_for_execution.
         self.compute_runtime_settings()
 
-    def get_ipns_per_core(self) -> list[IPNSInfo]:
+    def core_info_rows(self) -> list[list]:
+        """One row per vCPU in the 9-column format fw-qemu parses: constant model at the IPC of the vCPU's group
+        (ipns = ipc x machine_freq_ghz); `train` later switches cores to the ipc-model. vCPU i is pinned to host core i."""
+        rows = []
+        for vcpu_idx, ipc in enumerate(self.workload.ipc_per_vcpu()):
+            ipns = round(ipc * self.simulation_context.machine_freq_ghz, 2)
+            rows.append([vcpu_idx, "constant", ipns] + [0.0] * len(CORE_INFO_COEFF_COLUMNS))
+        return rows
 
-        # TODO This part looks messy to me, we need to revisit it later 
-        is_consolidated = self.workload.IPC_info.is_consolidated
-        has_client = self.simulation_context.doubled_vcpu
-        core_list = self.host.get_core_sequence_as_list()
-        results: list[IPNSInfo] = []
-        
-        core_count = self.simulation_context.core_count
-
-        primary_ipc = self.workload.IPC_info.primary_ipc
-        secondary_ipc = self.workload.IPC_info.secondary_ipc
-        phantom_ipc = self.workload.IPC_info.phantom_cpu_ipc
-        min_ipc = self.workload.IPC_info.min_ipc
-        machine_freq_ghz = self.workload.IPC_info.machine_freq_ghz
-        ipns_primary = round(primary_ipc * machine_freq_ghz, 2)
-        ipns_secondary = round(secondary_ipc * machine_freq_ghz, 2)
-        ipns_phantom = round(
-            phantom_ipc * machine_freq_ghz / min_ipc * primary_ipc,
-            2
-        )
-
-        if self.all_phantom_cores:
-            for core_idx in range(core_count):
-                results.append(IPNSInfo(core_index=core_list[core_idx], ipns=ipns_phantom))
-        elif not is_consolidated:
-            for core_idx in range(core_count):
-                results.append(IPNSInfo(core_index=core_list[core_idx], ipns=ipns_primary))
-        else:
-            primary_core_start = self.workload.core_range.primary_core_start
-            secondary_core_start = self.workload.core_range.secondary_core_start
-            # TODO check this with shanqing, changed this so you can give core numbers that are actually used unlike the og script
-            for core_idx in range(primary_core_start, secondary_core_start):
-                results.append(IPNSInfo(core_index=core_list[core_idx], ipns=ipns_primary))
-            for core_idx in range(secondary_core_start, core_count):
-                results.append(IPNSInfo(core_index=core_list[core_idx], ipns=ipns_secondary))
-            
-        if has_client:
-            for core_idx in range (core_count, core_count * 2):
-                results.append(IPNSInfo(core_index=core_list[core_idx], ipns=ipns_phantom))
-
-        return results
-    
     def run_core_info_path(self) -> str:
         return f'{self.get_experiment_folder_address()}/run/core_info.csv'
 
@@ -675,10 +648,7 @@ class ExperimentContext(BaseModel):
         # Check if file exists, if it does not exist create a default one
         target = f'{self.get_experiment_folder_address()}/cfg/core_info.csv'
         if not os.path.exists(target):
-            if self.include_affinity:
-                df = pandas.DataFrame([[ipns_info.ipns, ipns_info.core_index] for ipns_info in self.get_ipns_per_core()], columns=["ipns", "affinity_core_idx"])
-            else:
-                df = pandas.DataFrame([[ipns_info.ipns] for ipns_info in self.get_ipns_per_core()], columns=["ipns"])
+            df = pandas.DataFrame(self.core_info_rows(), columns=["host_core_idx", "model_type", "ipns"] + CORE_INFO_COEFF_COLUMNS)
             df.to_csv(target, index=False)
         else:
             print(f"============== core_info.csv already exists at {target}, not overwriting it. ==============")
@@ -727,23 +697,15 @@ def create_experiment_context(
     quantum_size: Annotated[int, Field(description="Quantum size for the simulator in nanoseconds.")],
     llc_size_per_tile_mb: Annotated[int, Field(description="LLC size per tile in MB.")],
     is_parallel: Annotated[bool, Field(description="Whether the simulation is parallel or not.")],
-    # Host section:
-    host_name: Annotated[str, Field(description="Host name, used to create initial ipns file.")],
-    # Workload section:
-    primary_core_start: Annotated[int, Field(description="Starting core for primary workload.")],
-    is_consolidated: Annotated[bool, Field(description="Whether the workload is consolidated or not.")],
-    primary_ipc: Annotated[float, Field(description="Target IPC for primary workload.")],
-    population_seconds: Annotated[float, Field(description="Population size for the workload in seconds.")],
     # Machine and workload: read from the config.json of --prebuilt-workload when not given
     core_count: Annotated[Optional[int], Field(description="Number of simulated cores. Default with prebuilt_workload: from its config.json.")] = None,
     doubled_vcpu: Annotated[Optional[bool], Field(description="Double the vCPUs for the client (phantom cores). Default with prebuilt_workload: from its config.json.")] = None,
     network: Annotated[Optional[str], Field(description="Network mode, either user or none, this is in addition to connecting to internet and other nodes that are there by default. Default with prebuilt_workload: from its config.json.")] = None,
     memory_gb: Annotated[Optional[int], Field(description="Memory size for the VM in GB. Default with prebuilt_workload: from its config.json.")] = None,
     workload_name: Annotated[Optional[str], Field(description="Workload name. Default with prebuilt_workload: from its config.json.")] = None,
+    groups: Annotated[Optional[List[CoreGroup]], Field(description='vCPU groups as name:cores[:ipc], e.g. "dc:0-7:0.6,ws:8-15:4.2,phantom:16-31:4" (IPC defaults: 2, phantom 4). Default: from the config.json of prebuilt_workload, else one group over all cores (plus phantom with doubled_vcpu; an all_phantom_cores node is one phantom group).')] = None,
+    population_seconds: Annotated[Optional[float], Field(description="Population length of functional warming in simulated seconds. Default with prebuilt_workload: its suggested population.")] = None,
     prebuilt_workload: Annotated[str, Field(description="Start from a prebuilt workload, e.g. 16c/dc (see ./qflex image list; download it with ./qflex image pull). The first command copies its disk into the experiment's run folder; later commands reuse it. loadvm_name defaults to base.")] = "",
-    secondary_core_start: Annotated[int, Field(description="Starting core for secondary workload. Only used if consolidated is True.")] = -1,
-    secondary_ipc: Annotated[float, Field(description="Target IPC for secondary workload. Only used if consolidated is True.")] = 0.0,
-    phantom_cpu_ipc: Annotated[float, Field(description="Target IPC for phantom CPU. This is used for the client in the same node. Only used in double core mode.")] = -1.0,
     # experiment sections
     image_folder: Annotated[str, Field(description="Folder where images are stored. Empty = <working_folder>/images.")] = "",
     experiment_name: Annotated[str, Field(description="Name of the experiment. Used for organizing output files.")] = "default-experiment",
@@ -759,7 +721,6 @@ def create_experiment_context(
     check_period_quantum_coeff: Annotated[float, Field(description="Coefficient to determine the check period based on quantum size. The value multiplied by quantum size to get check period.")] = 53.0,
     use_cd_rom: Annotated[bool, Field(description="Whether to use a CD-ROM for initial setup.")] = False,
     machine_freq_ghz: Annotated[float, Field(description="Machine frequency in GHz.")] = 2.0,
-    include_affinity: Annotated[bool, Field(description="Whether or not to generate affinity index in core_info.csv.")] = False,
     all_phantom_cores: Annotated[bool, Field(description="If True, this whole node has zero detailed-modeled cores: every core advances at the phantom IPC instead of being warmed/timed. How it's realized depends on multi_modal.")] = False,
     multi_modal: Annotated[bool, Field(description="Only meaningful when all_phantom_cores. True (default) = multi-fidelity: the phantom node runs a different binary (parallel qemu) with plugins dropped. False = uniform: same binary+plugins as every node, all cores phantom (libphantomkraken in timing, worm warming zero cores in FW).")] = True,
     # Multi-node parameters
@@ -848,6 +809,13 @@ def create_experiment_context(
         network = config["network_card"] if network is None else network
         memory_gb = parse_memory_gb(config["memory"]) if memory_gb is None else memory_gb
         workload_name = workload_name or config["workload"]
+        # Older config.json files have no groups nor population: one group with the default IPCs.
+        if groups is None and "groups" in config:
+            groups = [CoreGroup(**g) for g in config["groups"]]
+        if population_seconds is None:
+            population_seconds = config.get("suggested_population_seconds")
+    if groups is not None:
+        groups = [g if isinstance(g, CoreGroup) else CoreGroup(**g) for g in groups]
     missing = [name for name, value in [("core_count", core_count), ("doubled_vcpu", doubled_vcpu),
                                         ("network", network), ("memory_gb", memory_gb)] if value is None]
     if not is_group and missing:
@@ -855,14 +823,11 @@ def create_experiment_context(
 
     workload = create_workload(
         workload_name=workload_name or "workload",
-        primary_core_start=primary_core_start,
-        secondary_core_start=secondary_core_start,
-        is_consolidated=is_consolidated,
-        primary_ipc=primary_ipc,
-        secondary_ipc=secondary_ipc,
-        phantom_cpu_ipc=phantom_cpu_ipc,
+        groups=groups,
+        core_count=core_count,
+        doubled_vcpu=doubled_vcpu,
         population_seconds=population_seconds,
-        machine_freq_ghz=machine_freq_ghz,
+        all_phantom=all_phantom_cores,
     )
 
     if image_name is None:
@@ -896,12 +861,8 @@ def create_experiment_context(
         memory_gb=memory_gb,
         check_period_quantum_coeff=check_period_quantum_coeff,
         use_cd_rom=use_cd_rom,
+        machine_freq_ghz=machine_freq_ghz,
     )
-
-    if host_name.upper() not in HostType.__members__.keys():
-        raise ValueError(f"Host type {host_name} not recognized. Available types: {list(HostType.__members__.keys())}")
-    host_type = HostType[host_name.upper()]
-    host = HOSTS[host_type]
 
     
 
@@ -912,7 +873,6 @@ def create_experiment_context(
         image_name=image_name,
         original_image_name=original_image_name,
         simulation_context=simulation_context,
-        host=host,
         workload=workload,
         working_folder=working_folder,
         use_image_directly=use_image_directly,
@@ -923,7 +883,6 @@ def create_experiment_context(
         binaries_folder=binaries_folder,
         extra_qemu_args=extra_qemu_args,
         pdes_nic_opts=pdes_nic_opts,
-        include_affinity=include_affinity,
         all_phantom_cores=all_phantom_cores,
         multi_modal=multi_modal,
         node_number=node_number,
