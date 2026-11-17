@@ -127,6 +127,8 @@ class RunIdxCommand(SimulationCommand):
             "tock=$(($(date +%s%N) / 1000000))",
             'echo "Elapsed: $((tock - tick)) ms"',
             f'mv *.log "result_{idx}/" 2>/dev/null || true',
+            # per-measurement bx_* statistics and ASID snapshots of the plugin, read by collect.py
+            f'mv all.*.csv all.*.asid.json "result_{idx}/" 2>/dev/null || true',
             f'cp -f "result_{idx}/run-partition.log" '
             f'"{partition_folder}/run-partition.log" 2>/dev/null || true',
             '(exit $qrc)',

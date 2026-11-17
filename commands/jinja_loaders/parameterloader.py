@@ -4,6 +4,53 @@ from pathlib import Path
 from ..config import ExperimentContext, get_capital_dict
 from abc import ABC, abstractmethod
 
+# Microarchitecture of the simulated cores: Arm Neoverse N1 (the neoverse-n1 row of experiment-scripts'
+# cfg/configuration.csv). The L2 (llc_size_per_tile_mb) and directory sizes come from the simulation context.
+NEOVERSE_N1 = {
+    "BTB_SET": 2048,
+    "BTB_WAY": 3,
+    "L1I_SET": 256,
+    "L1I_WAY": 4,
+    "L1D_SET": 256,
+    "L1D_WAY": 4,
+    "STLB_SET": 256,
+    "STLB_WAY": 5,
+    "SMS_PHT_SET": 1024,
+    "SMS_PHT_WAY": 16,
+}
+
+
+def get_microarchitecture_context(experiment_context: ExperimentContext) -> dict:
+    """
+    Context shared by parameter.rs (WormCache), flexus_configuration.json (checkpoint conversion) and
+    timing.cfg (Flexus), so that the three always describe the same caches, TLBs and predictors.
+    """
+    simulation = experiment_context.simulation_context
+    # Real (warmed, serialised) cores: the measured cores; a uniform all-phantom node has none.
+    uniform_all_phantom = experiment_context.all_phantom_cores and not experiment_context.multi_modal
+    return {
+        **NEOVERSE_N1,
+        "CORE_COUNT": simulation.core_count,
+        "DOUBLED_VCPU": simulation.doubled_vcpu,
+        "REAL_CORE_COUNT": 0 if uniform_all_phantom else simulation.core_count,
+        "SLICE_COUNT": simulation.core_count,
+        "L2_SET": simulation.l2_set,
+        "L2_WAY": simulation.l2_way,
+        "DIR_SET": simulation.directory_set,
+        "DIR_WAY": simulation.directory_way,
+        "MEM_CTL_COUNT": simulation.mem_controller_count,
+        "MEM_CTL_POSITION": simulation.mem_controller_positions,
+        # Worker threads for parallel checkpoint (de)serialization; must divide the simulated core count.
+        "CHECKPOINT_POOL_SIZE": max(1, simulation.core_count // 4) if simulation.is_parallel else 1,
+        # Flexus' phantom-cpu:estimated_ipc is an integer.
+        "CLIENT_ESTIMATED_IPC": int(experiment_context.workload.phantom_ipc()),
+        # WormCache features (all on: full-system simulation with the MMU and the SMS prefetcher).
+        "ENABLE_MMU": True,
+        "SMS_PREFETCHING": True,
+        "NO_MICROARCHITECTURE": False,
+        "BYPASS_OS_SIMULATION": False,
+    }
+
 class ParameterLoader(ABC):
 
     def __init__(self,

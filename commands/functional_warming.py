@@ -4,6 +4,10 @@ from commands import SimulationCommand
 from .config import ExperimentContext
 from commands.qemu import QemuCommonArgParser, wrap_with_gdb
 
+# Sample size requested from the last functional warming, in the run folder (read by `result`).
+FW_SAMPLE_SIZE_FILE = "fw_sample_size"
+
+
 class FunctionalWarming(SimulationCommand):
     """
     This class handles the functional warming phase of the experiment and generates checkpoints.
@@ -31,9 +35,10 @@ class FunctionalWarming(SimulationCommand):
         # self.experiment_context was set at __init__ or mutated later (multi-experiment dispatch).
         parser = QemuCommonArgParser(self.experiment_context)
         sample_size = self.experiment_context.sample_size
-        sampling_interval = math.ceil(
-            (self.experiment_context.workload.population + sample_size - 1) / sample_size
-        )
+        population = self.experiment_context.workload.population
+        if population is None:
+            raise ValueError("Error: functional warming needs population_seconds (the config.json of this prebuilt workload has no suggested population).")
+        sampling_interval = math.ceil((population + sample_size - 1) / sample_size)
 
         fw_cmd = wrap_with_gdb(
             f"./qemu-system-aarch64 {parser.get_qemu_base_args()} "
@@ -45,6 +50,8 @@ class FunctionalWarming(SimulationCommand):
         time_command = ' echo "Elapsed: $((tock - tick)) ms " '
         return [
             f"cd {self.experiment_context.get_experiment_folder_address()}/run",
+            # Read by `result` to check that every requested checkpoint was simulated.
+            f"echo {sample_size} > {FW_SAMPLE_SIZE_FILE}",
             tock_command,
             fw_cmd,
             time_command,

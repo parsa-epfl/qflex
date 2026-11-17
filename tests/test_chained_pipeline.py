@@ -887,10 +887,10 @@ def test_09_run_partition_full_fanout(dev_container):
 
 
 def test_10_result_aggregates_to_core_info_csv(dev_container):
-    """Drive `./qflex result` for both nodes. Each node's `result.py` aggregates
-    per-(partition, idx) Flexus stats and computes new per-core IPC + U-IPC.
+    """Drive `./qflex result` for both nodes. Each node's collect.py gathers the per-(partition, idx)
+    Flexus stats into timing.csv and result.py computes the U-IPC sampling error per core group.
     Verifies for BOTH nodes that:
-      * `<exp>/core_info_new.csv` was written (the new-IPC artifact),
+      * `<exp>/timing.csv` and `<exp>/NEXT_SAMPLE_SIZE` were written,
       * the per-leaf RunResultCommand log contains "U-IPC" stats so we know
         the U-IPC distribution branch ran end-to-end (not just IPC).
     """
@@ -922,38 +922,27 @@ def test_10_result_aggregates_to_core_info_csv(dev_container):
         "./qflex result -c tests/realrun/dc-multi.yaml",
         timeout=900,
     )
-    assert r.returncode == 0, (
+    # 255 = the sampling error bound is not met yet (NEXT_SAMPLE_SIZE written); any other non-zero rc is a failure.
+    assert r.returncode in (0, 255), (
         f"result failed (rc={r.returncode}).\n"
         f"stdout (last 2k):\n{r.stdout[-2000:]}\n"
         f"stderr (last 2k):\n{r.stderr[-2000:]}"
     )
 
-    # For each node verify both artifacts: the new-IPC CSV and the U-IPC line
-    # in the leaf log. result.py writes core_info_new.csv next to the
-    # experiment folder (its cwd is the experiment folder via RunResultCommand).
+    # For each node verify both artifacts: timing.csv (collect.py) + NEXT_SAMPLE_SIZE (result.py), and the
+    # U-IPC line in the leaf log.
     for ctx in sub_ctxs:
         exp_folder = ctx.get_experiment_folder_address()
-        new_ipc_csv = f"{exp_folder}/core_info_new.csv"
-        assert os.path.exists(new_ipc_csv), (
-            f"node {ctx.node_number}: result.py did not produce {new_ipc_csv} "
-            f"— new IPC values were not calculated for this node"
-        )
-        with open(new_ipc_csv) as f:
+        for name in ("timing.csv", "NEXT_SAMPLE_SIZE"):
+            assert os.path.exists(f"{exp_folder}/{name}"), (
+                f"node {ctx.node_number}: result did not produce {exp_folder}/{name}"
+            )
+        with open(f"{exp_folder}/timing.csv") as f:
             csv_text = f.read()
-        # New-IPC CSV should at least have a header + one core row, and the
-        # column we care about (`ipns`) should be present.
-        assert "ipns" in csv_text, (
-            f"node {ctx.node_number}: {new_ipc_csv} is missing the ipns column"
-        )
-        assert csv_text.count("\n") >= 2, (
-            f"node {ctx.node_number}: {new_ipc_csv} has no data rows — IPC was not "
-            f"populated for any core"
+        assert "instruction:u" in csv_text and csv_text.count("\n") >= 2, (
+            f"node {ctx.node_number}: timing.csv has no measurement rows"
         )
 
-        # U-IPC verification: the per-leaf RunResultCommand log captures
-        # result.py's stdout (the "U-IPC" / "Average U-IPC" lines from the
-        # Rich summary table). Existence of those strings means the U-IPC
-        # branch executed too (not just IPC).
         leaf_log = f"{exp_folder}/RunResultCommand.log"
         assert os.path.exists(leaf_log), (
             f"node {ctx.node_number}: missing per-leaf log {leaf_log}"

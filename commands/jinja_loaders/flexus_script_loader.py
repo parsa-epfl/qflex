@@ -1,6 +1,7 @@
 import os
 from .parameterloader import ParameterLoader
 from ..config import ExperimentContext
+from ..qemu import flexus_freq
 
 
 class FlexusScriptLoader(ParameterLoader):
@@ -28,4 +29,5 @@ class FlexusScriptLoader(ParameterLoader):
             "MEMORY": self.experiment_context.simulation_context.memory_gb * 1024,  # in MB
             "QEMU_NIC": self.experiment_context.simulation_context.qemu_nic.strip().lower(),
             "QEMU_IMAGE_NAME": self.experiment_context.image_name,
+            "FLEXUS_FREQ": flexus_freq(self.experiment_context.simulation_context),
         }

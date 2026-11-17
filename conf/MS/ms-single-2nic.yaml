@@ -16,7 +16,6 @@ components:
     # PDES's own per-link tx/rx accounting, one line per link at every savevm and at exit (zero cost when off).
     extra_qemu_args: "-trace enable=pdes_link_stats"
     # fresh qemu + parallel-qemu builds (container_compiler output copied from qemu/build, parallel-qemu/build)
-    binaries_folder: /mnt/sdb/multi-node-experiments/builds/single2nic
     # 2000 sampling units at a 0.5 % acceptable error (MS_base: 500 / 5 %).
     sample_size: 2000
     acceptable_error: 0.005

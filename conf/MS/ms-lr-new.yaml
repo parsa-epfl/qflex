@@ -1,0 +1,10 @@
+extends: ms
+
+_leaf_defaults:
+  partition_count: 22
+
+components:
+  experiment_context:
+    experiment_name: media-streaming-lr-new
+    sample_size: 500
+    acceptable_error: 0.05

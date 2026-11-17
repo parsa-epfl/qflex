@@ -22,6 +22,16 @@ def wrap_with_gdb(qemu_invocation: str, use_gdb: bool,
     return f"gdb -ex 'set confirm off' -ex run --args {qemu_invocation}{redirect}"
 
 
+# Flexus counts its cycles (the cycles= stop and stats interval of libqflex) on the uncore clock. At 1 GHz, one
+# cycle is 1 ns, so 100000 cycles are 100 us: the unit of warming_ratio / measurement_ratio.
+UNCORE_FREQ_GHZ = 1.0
+
+
+def flexus_freq(simulation) -> str:
+    """libqflex freq=: the GHz of each simulated core, then of the uncore, e.g. "2:2:1" for 2 cores."""
+    return ":".join([f"{simulation.machine_freq_ghz:g}"] * simulation.core_count + [f"{UNCORE_FREQ_GHZ:g}"])
+
+
 class QemuCommonArgParser:
     # Parallel/PDES qemu binary (FW, load, and a phantom node from FW onward).
     # VanillaQemuArgParser overrides it with the timing binary.
@@ -238,8 +248,9 @@ class VanillaQemuArgParser(QemuCommonArgParser):
         base_args = super().get_qemu_base_args()
         single_step_command = f""" -singlestep -d nochain """
         log_command = f""" -D "qemu-timing.log" """
-        lib_qflex_command = f""" -libqflex """
-        mode_command = f""" mode=timing,lib-path=../../lib/"{self.lib_name()}".so,cfg-path=../../cfg/timing.cfg,cycles={self.total_cycles}:{self.experiment_context.stat_interval_cycles},debug=crit,ckpt-path=./{self.snapshot_name}-flexus,freq={self.experiment_context.simulation_context.machine_freq_ghz:g} """
+        # The plugin records the bx_* statistics and ASID snapshots that collect.py turns into timing.csv for train.
+        lib_qflex_command = f""" -plugin ../../lib/libworm_cache.so -libqflex """
+        mode_command = f""" mode=timing,lib-path=../../lib/"{self.lib_name()}".so,cfg-path=../../cfg/timing.cfg,cycles={self.total_cycles}:{self.experiment_context.stat_interval_cycles},debug=crit,ckpt-path=./{self.snapshot_name}-flexus,freq={flexus_freq(self.experiment_context.simulation_context)} """
 
         qemu_args = base_args + \
         single_step_command + \

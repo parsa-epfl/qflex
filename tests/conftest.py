@@ -241,9 +241,11 @@ def mock_working_folder(tmp_path):
         open(f"{exp_folder}/scripts/run_flexus.sh", "w").close()
         open(f"{exp_folder}/partition.py", "w").close()
 
-        # Result phase preconditions.
-        open(f"{exp_folder}/result.py", "w").close()
-        open(f"{exp_folder}/run_partitions.sh", "w").close()
+        # Result / train phase preconditions.
+        for script in ("result.py", "collect.py", "training_model.py", "training_by_asid.py"):
+            open(f"{exp_folder}/{script}", "w").close()
+        open(f"{exp_folder}/timing.csv", "w").close()
+        open(f"{exp_folder}/cfg/core_info.csv", "w").close()
 
         # Two partitions × two snapshots so RunPartitionCommand and friends find work.
         for p in (0, 1):
@@ -251,6 +253,9 @@ def mock_working_folder(tmp_path):
             os.makedirs(pf, exist_ok=True)
             for idx in (0, 1):
                 open(f"{pf}/snapshot_{idx}.bxdb-meta", "w").close()
+                # a complete result per snapshot, so `result`'s incomplete-sample check passes
+                os.makedirs(f"{pf}/result_{idx}", exist_ok=True)
+                open(f"{pf}/result_{idx}/all.measurement.0000300000.log", "w").close()
 
     return mf
 

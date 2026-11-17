@@ -1,110 +1,172 @@
 import glob
-import math
 import os
-import shutil
+import re
+import sys
 
 from commands import Executor
-from .executer import _is_dry_run
 from .config import ExperimentContext
+from .functional_warming import FW_SAMPLE_SIZE_FILE
 
-# Files result_new.py writes per leaf in the experiment folder. REQUIRED is the raw
-# required sample size (convergence signal); NEXT is result_new's own next size.
-REQUIRED_SAMPLE_SIZE_FILE = "REQUIRED_SAMPLE_SIZE"
+# Written by result.py in the experiment folder: the sample size that meets the error bound (never smaller than the current one).
 NEXT_SAMPLE_SIZE_FILE = "NEXT_SAMPLE_SIZE"
+RESULT_UNMET_RC = 255   # result.py's exit code when the sampling error bound is not met
+
+
+def find_incomplete_results(experiment_folder: str, interval: int) -> list[str]:
+    """
+    Problems that make the sample smaller than functional warming's sample size: checkpoints that produced no
+    result (a failed idx stops its partition), results that stop early, and checkpoints that were never created.
+    Empty when every requested checkpoint was simulated to the end.
+    """
+    run = f"{experiment_folder}/run"
+    checkpoints = {}  # index -> partition
+    for meta in glob.glob(f"{run}/partition_*/snapshot_*.bxdb-meta"):
+        if m := re.fullmatch(r"snapshot_(\d+)\.bxdb-meta", os.path.basename(meta)):
+            checkpoints[int(m.group(1))] = os.path.basename(os.path.dirname(meta))
+    last_points = {}  # index -> last regular measurement point
+    for folder in glob.glob(f"{run}/partition_*/result_*"):
+        index = int(os.path.basename(folder).removeprefix("result_"))
+        points = [int(m.group(1)) for log in glob.glob(f"{folder}/all.measurement.*.log")
+                  if (m := re.fullmatch(r"all\.measurement\.(\d+)\.log", os.path.basename(log))) and int(m.group(1)) % interval == 0]
+        last_points[index] = max(points, default=0)
+
+    def where(indices: list[int]) -> str:
+        shown = ", ".join(f"{i} ({checkpoints.get(i, '?')})" for i in indices[:10])
+        return shown + (f" and {len(indices) - 10} more" if len(indices) > 10 else "")
+
+    problems = []
+    if os.path.isfile(f"{run}/{FW_SAMPLE_SIZE_FILE}"):
+        requested = int(open(f"{run}/{FW_SAMPLE_SIZE_FILE}").read())
+        if len(checkpoints) != requested:
+            problems.append(f"functional warming was asked for {requested} checkpoints, the partitions hold {len(checkpoints)} "
+                            f"(see run/fp_gen_speed/ for the functional warming logs)")
+    missing = sorted(set(checkpoints) - set(last_points))
+    if missing:
+        problems.append(f"{len(missing)} checkpoints have no result: {where(missing)}")
+    expected = max(last_points.values(), default=0)
+    short = sorted(i for i, last in last_points.items() if last < expected)
+    if short:
+        problems.append(f"{len(short)} results stop before cycle {expected}: {where(short)}")
+    return problems
+
+
+def read_next_sample_size(leaf: ExperimentContext) -> int:
+    path = f"{leaf.get_experiment_folder_address()}/{NEXT_SAMPLE_SIZE_FILE}"
+    if not os.path.exists(path):
+        raise RuntimeError(f"{NEXT_SAMPLE_SIZE_FILE} not found at {path}; did the result step run?")
+    with open(path) as f:
+        return int(f.read().strip())
+
+
+def backup_and_replace_core_info(new_core_info: str) -> list[str]:
+    """
+    Shell steps that back up cfg/core_info.csv with a timestamp and replace it with new_core_info.
+    run/core_info.csv is a symlink to cfg/core_info.csv, so it picks up the new content directly.
+    """
+    return [
+        f"test -f {new_core_info}",
+        'backup="./cfg/core_info.csv.$(date +%Y%m%d_%H%M%S)"',
+        'cp ./cfg/core_info.csv "$backup"',
+        'echo "backed up cfg/core_info.csv to $backup"',
+        f"cp {new_core_info} ./cfg/core_info.csv",
+        "ln -sfn ../cfg/core_info.csv ./run/core_info.csv",
+        f"echo replaced cfg/core_info.csv with {new_core_info}",
+        "cat ./cfg/core_info.csv",
+    ]
 
 
 class RunResultCommand(Executor):
+    """
+    Collects the detailed simulation results into timing.csv (collect.py) and analyzes the sampling error of
+    every measured core group (result.py): writes NEXT_SAMPLE_SIZE in the experiment folder. The measured unit is
+    the `measurement_ratio` intervals after the `warming_ratio` warming intervals of run-partition.
+    An unmet error bound is reported, not treated as a failed phase (the CLI exits 255, see `qflex result`).
+    Does not modify core_info.csv; use `train` for that.
+    """
 
-    def __init__(self,
-                 experiment_context: ExperimentContext):
+    def __init__(self, experiment_context: ExperimentContext, allow_incomplete: bool = False):
         self.experiment_context = experiment_context
+        self.allow_incomplete = allow_incomplete
 
-    def should_generate_core_info(self) -> bool:
+    def measured_unit(self) -> tuple[int, int]:
+        """(start interval, interval count) of the measurement window in units of stat_interval_cycles."""
         exp = self.experiment_context
-        return exp.save_next_core_info and (exp.has_sub_experiments() or not exp.is_multi_node())
-        
+        if exp.full_timing:   # one mean over every dumped window after the detailed-warming prefix
+            points = len(glob.glob(f"{exp.get_experiment_folder_address()}/run/partition_0/result_0/all.measurement.0*.log"))
+            return exp.warming_ratio, points - exp.warming_ratio
+        return exp.warming_ratio, exp.measurement_ratio
 
-    def cmd(self) -> str:
-        # Fully-phantom node ran no detailed model, so it has no result_<idx>/measurement output
-        # to aggregate — skip it (the result scripts would otherwise find nothing and error).
+    def cmd(self) -> str | list[str]:
         exp = self.experiment_context
+        # Fully-phantom node ran no detailed model, so it has no result_<idx>/measurement output to aggregate.
         if exp.all_phantom_cores:
             return [f'echo "[result] skipping fully-phantom node {exp.node_number} (no measurement output)"']
-        # Preconditions are checked at run time (not __init__) so the executor can
-        # be constructed for a group context where leaf artifacts don't exist yet.
-        experiment_folder = self.experiment_context.get_experiment_folder_address()
-        assert os.path.exists(f"{experiment_folder}/result.py"), "Error: result.py not found. Make sure initialization command has been run."
-        assert os.path.exists(f"{experiment_folder}/run_partitions.sh"), "Error: run_partitions.sh not found. Make sure partition command has been run."
+        # Preconditions are checked at run time (not __init__) so the executor can be constructed for a group
+        # context where leaf artifacts don't exist yet.
+        folder = exp.get_experiment_folder_address()
+        for script in ("result.py", "collect.py"):
+            assert os.path.exists(f"{folder}/{script}"), f"Error: {script} not found. Make sure initialization command has been run."
+        assert os.path.exists(f"{folder}/run/partition_0"), "Error: no partitions found. Make sure the partition and run-partition commands have been run."
+        problems = find_incomplete_results(folder, exp.stat_interval_cycles)
+        if problems:
+            message = ("the sample is incomplete:\n" + "\n".join(f"  - {p}" for p in problems)
+                       + f"\nCheck run/partition_<i>/log and err of the partitions listed above, in {folder}/run.")
+            if not self.allow_incomplete:
+                raise RuntimeError(f"Error: {message}\nFix the failures and run them again, or pass --allow-incomplete to analyze the results anyway.")
+            print(f"Warning: {message}", file=sys.stderr)
 
-        # TODO move all root old replica scripts to proper folders
-        freq_ghz = self.experiment_context.simulation_context.machine_freq_ghz
-        # Pass the measurement window explicitly so the reporters never fall back to their
-        # defaults' silent warming=2/measurement=1 assumption.
-        measure_units = exp.measurement_ratio
-        if exp.full_timing:   # one mean over every dumped window after the detailed-warming prefix
-            measure_units = len(glob.glob(f"{experiment_folder}/run/partition_0/result_0/all.measurement.0*.log")) - exp.warming_ratio
-        window_args = (f"--interval {exp.stat_interval_cycles} --index {exp.warming_ratio} "
-                       f"--measure-units {measure_units} --error {exp.acceptable_error}")
-        # Always regenerate core_info_new.csv + REQUIRED_SAMPLE_SIZE; --no-exit-on-fail so
-        # the cross-node save step below always runs (an unmet bound is not a failure).
-        new_result_cmd = ""
-        if self.should_generate_core_info():
-            new_result_cmd = f"python {experiment_folder}/result_new.py --freq-ghz {freq_ghz} {window_args} --generate-core-info --no-exit-on-fail"
-        else:
-            new_result_cmd = f"python {experiment_folder}/result_new.py --freq-ghz {freq_ghz} {window_args}"
+        start, count = self.measured_unit()
+        core_groups_arg = f'--core-groups "{exp.workload.core_groups_arg()}"' if exp.workload.core_groups_arg() else ""
         return [
-            f"cd {experiment_folder}",
-            f"python {experiment_folder}/result.py --freq-ghz {freq_ghz} {window_args}",
-            f"python {experiment_folder}/collect.py",
-            new_result_cmd,
+            f"cd {folder}",
+            # collect.py walks the current folder for result_* directories, so run it in ./run
+            "cd ./run",
+            f"{sys.executable} ../collect.py",
+            "mv ./timing.csv ../timing.csv",
+            "cd ..",
+            "echo collected detailed simulation results into timing.csv",
+            # 255 = bound not met: NEXT_SAMPLE_SIZE is written, the phase itself did its job.
+            f"{sys.executable} ./result.py --timing-csv ./timing.csv --unit-size {count} --start-interval {start} "
+            f"{core_groups_arg} --error {exp.acceptable_error}; rc=$?; "
+            f'if [ $rc -eq {RESULT_UNMET_RC} ]; then echo "[result] sampling error bound not met; next sample size in {NEXT_SAMPLE_SIZE_FILE}"; exit 0; fi; exit $rc',
         ]
 
-    def execute(self,
-                to_stdio: bool = True,
-                run_in_background: bool = False,
-                dry_run: bool = False,
-                *,
-                sentinel_dir: str = None,
-                log_path: str = None,
-                err_path: str = None,
-                log_append: bool = False) -> bool:
-        ok = super().execute(to_stdio=to_stdio, run_in_background=run_in_background, dry_run=dry_run,
-                             sentinel_dir=sentinel_dir, log_path=log_path, err_path=err_path, log_append=log_append)
-        # Run the cross-node save once at the top (group) or for a true single-node run,
-        # never inside a multi-node child leaf (which only sees its own node). Off by
-        # default (save_next_core_info) so a standalone/rerun `result` doesn't write a new
-        # sized file by accident; the statistical-sample loop forces it on.
+
+class TrainCommand(Executor):
+    """
+    Trains the IPC model from timing.csv (written by `result`):
+      1. per-ASID models -> asid_info.csv, copied to run/asid_info.csv (skipped with a warning when there is not
+         enough data)
+      2. per-core-group IPC model -> core_info_ipc_model_new.csv, which replaces cfg/core_info.csv (backup kept)
+    The training window is the measurement of run-partition: the `measurement_ratio` intervals after `warming_ratio`.
+    """
+
+    def __init__(self, experiment_context: ExperimentContext):
+        self.experiment_context = experiment_context
+
+    def cmd(self) -> str | list[str]:
         exp = self.experiment_context
-        if not _is_dry_run(dry_run) and self.should_generate_core_info():
-            self._save_next_core_info()
-        return ok
-
-    def _save_next_core_info(self) -> None:
-        """If the run isn't yet statistically sufficient, save each node's refined IPC
-        as core_info_<next>.csv, where next = max required across nodes rounded up to 50.
-        This is the experiment-wide step, so it must be the parent's job — a single
-        node's result script can't know the max across nodes."""
-        # TODO possible bug: rerunning `result` repeatedly with nothing in between (no new
-        # fw/run-partition) re-saves core_info_<next> off stale data while core_info.csv has
-        # already advanced to the biggest size — current vs data can disagree. Revisit.
-        # Fully-phantom nodes emit no REQUIRED_SAMPLE_SIZE (no measurement) — exclude them from
-        # both the cross-node required-size max and the per-node core_info_<next> save.
-        leaves = [l for l in (self.experiment_context.sub_experiments or [self.experiment_context])
-                  if not l.all_phantom_cores]
-        required = max(self._read_required(leaf) for leaf in leaves)
-        current = leaves[0].sample_size
-        if required <= current:
-            print(f"[result] sample size {current} is sufficient (required {required}); no new core_info.")
-            return
-        nxt = int(math.ceil(required / 50.0)) * 50
-        for leaf in leaves:
-            folder = leaf.get_experiment_folder_address()
-            shutil.copy(f"{folder}/core_info_new.csv", f"{folder}/run/core_info_{nxt}.csv")
-        print(f"[result] required {required} > {current}; saved core_info_{nxt}.csv on {len(leaves)} node(s).")
-
-    def _read_required(self, leaf: ExperimentContext) -> int:
-        path = f"{leaf.get_experiment_folder_address()}/{REQUIRED_SAMPLE_SIZE_FILE}"
-        if not os.path.exists(path):
-            raise RuntimeError(f"{REQUIRED_SAMPLE_SIZE_FILE} not found at {path}; did the result step run?")
-        with open(path) as f:
-            return int(f.read().strip())
+        if exp.all_phantom_cores:
+            return [f'echo "[train] skipping fully-phantom node {exp.node_number} (no measurement output)"']
+        folder = exp.get_experiment_folder_address()
+        for script in ("training_model.py", "training_by_asid.py"):
+            assert os.path.exists(f"{folder}/{script}"), f"Error: {script} not found. Make sure initialization command has been run."
+        assert os.path.exists(f"{folder}/timing.csv"), "Error: timing.csv not found. Make sure result command has been run."
+        assert os.path.exists(f"{folder}/cfg/core_info.csv"), "Error: cfg/core_info.csv not found. Make sure initialization command has been run."
+        core_groups = exp.workload.core_groups_arg()
+        assert core_groups, "Error: the workload has no measured core group to train."
+        interval = exp.stat_interval_cycles
+        cycle_range = f"{exp.warming_ratio * interval}-{(exp.warming_ratio + exp.measurement_ratio) * interval}"
+        return [
+            f"cd {folder}",
+            f"echo training per-ASID models with cycle range {cycle_range}",
+            f"{{ {{ {sys.executable} ./training_by_asid.py ./timing.csv --cycle-range {cycle_range} "
+            "&& cp ./asid_info.csv ./run/asid_info.csv "
+            "&& echo copied asid_info.csv to run/asid_info.csv; } "
+            "|| echo 'WARNING: per-ASID training failed, likely insufficient training data. Keeping the current run/asid_info.csv.'; }",
+            f"echo training IPC model with interval index {exp.warming_ratio} and core groups {core_groups}",
+            "rm -f ./core_info_ipc_model_new.csv",
+            f'{sys.executable} ./training_model.py ./timing.csv {exp.warming_ratio} -c ./cfg/core_info.csv -g "{core_groups}"',
+        ] + backup_and_replace_core_info("./core_info_ipc_model_new.csv") + [
+            "echo ready for another round of fw and partitioning",
+        ]

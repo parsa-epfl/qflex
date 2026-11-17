@@ -13,7 +13,7 @@ from commands.run_partition import RunPartitionCommand
 from commands.run_idx import RunIdxCommand
 from commands.full_timing import FullTimingCommand
 from commands.run_single_partition import RunSinglePartitionCommand
-from commands.result import RunResultCommand
+from commands.result import RunResultCommand, TrainCommand, read_next_sample_size
 from commands.duplicate_experiment import DuplicateExperiment
 from commands.remove_experiment import RemoveExperiment
 from commands.statistical_sample import StatisticalSampleCommand
@@ -283,15 +283,31 @@ def run_partition(
 @data_class_wrap(create_experiment_context, name="experiment_context")
 def result(
     experiment_context: ExperimentContext,
+    allow_incomplete: Annotated[bool, typer.Option(help="Analyze the results even if some checkpoints failed or are missing (otherwise result stops with the list).")] = False,
 ):
     """
-    This command aggregates and processes the results from the detailed simulations.
-    It generates a core_info.csv file with the simulation results.
+    This command collects the results of the detailed simulations into timing.csv and analyzes the sampling error
+    of every measured core group, per node. It first checks that every checkpoint of functional warming was
+    simulated to the end. It writes the suggested sample size to NEXT_SAMPLE_SIZE and exits with 255 if the
+    sampling error bound (acceptable_error) is not met on some node. It does not modify core_info.csv; use train.
     """
-    run_result_executor = RunResultCommand(
-        experiment_context=experiment_context,
-    )
-    run_result_executor.execute(to_stdio=True, run_in_background=False)
+    RunResultCommand(experiment_context=experiment_context, allow_incomplete=allow_incomplete).execute(to_stdio=True, run_in_background=False)
+    leaves = [l for l in (experiment_context.sub_experiments or [experiment_context]) if not l.all_phantom_cores]
+    if any(read_next_sample_size(leaf) > leaf.sample_size for leaf in leaves):
+        raise typer.Exit(255)
+
+
+@app.command()
+@data_class_wrap(create_experiment_context, name="experiment_context")
+def train(
+    experiment_context: ExperimentContext,
+):
+    """
+    This command trains the IPC model from the timing.csv produced by result, per node: the per-ASID models are
+    written to run/asid_info.csv, and the measured core groups in cfg/core_info.csv switch to the ipc-model
+    (the previous core_info.csv is backed up with a timestamp). Then clean the partitions and warm again.
+    """
+    TrainCommand(experiment_context=experiment_context).execute(to_stdio=True, run_in_background=False)
 
 @app.command(name="statistical-sample")
 @data_class_wrap(create_experiment_context, name="experiment_context")
@@ -300,9 +316,8 @@ def statistical_sample(
     max_iterations: Annotated[int, typer.Option(help="Safety cap on loop iterations before giving up on convergence.")] = 20,
 ):
     """
-    Automate fw -> partition -> run-partition -> result, growing the sample size
-    until every node has enough sampling units. Resumes from the biggest existing
-    run/core_info_<size>.csv; delete those files to recompute from a smaller size.
+    Automate fw -> partition -> run-partition -> result (-> train -> partition-cleanup), growing the sample
+    size to NEXT_SAMPLE_SIZE until every node meets the sampling error bound.
     """
     StatisticalSampleCommand(
         experiment_context=experiment_context,

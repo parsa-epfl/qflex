@@ -17,7 +17,6 @@ components:
     sample_size: 2000
     acceptable_error: 0.005
     # the same Oct 14 build the 2-NIC and 2-node runs used (the container's -saved trees are the image's older binaries)
-    binaries_folder: /mnt/sdb/multi-node-experiments/builds/single2nic
 
 
 # epoch_0
