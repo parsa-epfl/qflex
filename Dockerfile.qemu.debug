@@ -35,7 +35,8 @@ RUN test -x fw-qemu-saved/build/qemu-system-aarch64 \
 # which set_up_folders() symlinks into each experiment's run/ folder. Conan does the
 # heavy lifting; build-multiple-kraken_vanilla.py wires the per-target wiring.cpp
 # variants and shells out to ./build for each.
-RUN make flexus-config && make kraken MODE=debug
+# Flexus stays -O3 here: the pre-merge debug image shipped out/lib/Release kraken libs; -O0 Flexus is ~10x slower per cycle.
+RUN make flexus-config && make kraken MODE=release
 
 
 

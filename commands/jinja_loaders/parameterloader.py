@@ -7,14 +7,14 @@ from abc import ABC, abstractmethod
 # Microarchitecture of the simulated cores: Arm Neoverse N1 (the neoverse-n1 row of experiment-scripts'
 # cfg/configuration.csv). The L2 (llc_size_per_tile_mb) and directory sizes come from the simulation context.
 NEOVERSE_N1 = {
-    "BTB_SET": 2048,
-    "BTB_WAY": 3,
-    "L1I_SET": 256,
-    "L1I_WAY": 4,
-    "L1D_SET": 256,
-    "L1D_WAY": 4,
-    "STLB_SET": 256,
-    "STLB_WAY": 5,
+    "BTB_SET": 4096,
+    "BTB_WAY": 4,
+    "L1I_SET": 128,
+    "L1I_WAY": 8,
+    "L1D_SET": 128,
+    "L1D_WAY": 8,
+    "STLB_SET": 1024,
+    "STLB_WAY": 4,
     "SMS_PHT_SET": 1024,
     "SMS_PHT_WAY": 16,
 }
@@ -46,7 +46,7 @@ def get_microarchitecture_context(experiment_context: ExperimentContext) -> dict
         "CLIENT_ESTIMATED_IPC": int(experiment_context.workload.phantom_ipc()),
         # WormCache features (all on: full-system simulation with the MMU and the SMS prefetcher).
         "ENABLE_MMU": True,
-        "SMS_PREFETCHING": True,
+        "SMS_PREFETCHING": False,   # the pre-merge FW warmed no prefetched lines
         "NO_MICROARCHITECTURE": False,
         "BYPASS_OS_SIMULATION": False,
     }

@@ -1,0 +1,5 @@
+extends: ms-lr-new
+
+components:
+  experiment_context:
+    experiment_name: media-streaming-lr-new2

@@ -24,7 +24,7 @@ from rich.table import Table
 from rich.text import Text
 
 INTERVAL = 100000
-FREQ_GHZ = 2
+FREQ_GHZ = None   # core cycles per sys (uncore) cycle, read from timing.csv (core_cycles / sys_cycles)
 
 # Unknown confidence levels fall back to 95%.
 Z_SCORES = {68.0: 1.0, 80.0: 1.28, 85.0: 1.44, 90.0: 1.645, 95.0: 1.96, 98.0: 2.33, 99.0: 2.576, 99.9: 3.291}
@@ -51,7 +51,11 @@ def load_sampling_unit(csv_path: str, unit_size: int, index: int, start_interval
     With `start_interval`, the unit is the `unit_size` intervals starting at that interval instead
     (for a warming prefix that is not a multiple of the unit, e.g. warming 2 / measurement 8).
     """
-    df = pd.read_csv(csv_path, usecols=["snapshot_id", "core", "sys_cycles", "instruction:u", "halted_cycles"])
+    global FREQ_GHZ
+    df = pd.read_csv(csv_path, usecols=["snapshot_id", "core", "sys_cycles", "core_cycles", "instruction:u", "halted_cycles"])
+    ratios = (df["core_cycles"] / df["sys_cycles"]).round(6).unique()
+    assert len(ratios) == 1, f"core_cycles / sys_cycles is not uniform across timing.csv: {ratios}"
+    FREQ_GHZ = ratios[0]
     # ASID-change boundary rows land at non-multiples of INTERVAL; keep the regular measurement points.
     df = df[df["sys_cycles"] % INTERVAL == 0]
     if df.empty:
