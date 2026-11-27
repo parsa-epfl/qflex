@@ -162,3 +162,24 @@ def test_phase_overlay_extends_chain_winner(tmp_path):
     cfg = load_config(tmp_path / "child.yaml", cmd_name="boot")
     assert cfg.components.x.a == 9999
     assert cfg.components.x.b == 200
+
+
+def test_phase_overlay_nested_dict_merges_keywise(tmp_path):
+    """A nested dict (e.g. `machine:`) merges key by key: the phase changes one key, siblings survive."""
+    _write(tmp_path / "c.yaml", """
+        _leaf_defaults:
+          machine:
+            rob: 128
+            sb: 72
+        components:
+          x:
+            _target_: pkg.mod.Cls
+            _base_: _leaf_defaults
+        boot:
+          _leaf_defaults:
+            machine:
+              rob: 256
+    """)
+    cfg = load_config(tmp_path / "c.yaml", cmd_name="boot")
+    assert cfg.components.x.machine.rob == 256
+    assert cfg.components.x.machine.sb == 72

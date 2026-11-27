@@ -8,6 +8,7 @@ components:
   experiment_context:
     _base_: _leaf_defaults
     experiment_name: media-streaming-single-node-2nic-0
+    image_name: root-single-2nic.qcow2
     node_number: 0
     nics:
       - {peer_node: 0, peer_nic: 1, dev: virtio-net-pci, latency_ns: 100000, sync: true}
@@ -16,14 +17,12 @@ components:
     # PDES's own per-link tx/rx accounting, one line per link at every savevm and at exit (zero cost when off).
     extra_qemu_args: "-trace enable=pdes_link_stats"
     # fresh qemu + parallel-qemu builds (container_compiler output copied from qemu/build, parallel-qemu/build)
-    # 2000 sampling units at a 0.5 % acceptable error (MS_base: 500 / 5 %).
-    sample_size: 2000
-    acceptable_error: 0.005
 
 # boot: high latency, no sync (the multi-node boot convention); no need for link statistics.
 boot:
   components:
     experiment_context:
+      is_parallel: false   # boot has no PWQ quantum; RR icount keeps both self-link setup timers at vt 0
       nics:
         - {peer_node: 0, peer_nic: 1, dev: virtio-net-pci, latency_ns: 1000000, sync: false}
         - {peer_node: 0, peer_nic: 0, dev: virtio-net-pci, latency_ns: 1000000, sync: false}

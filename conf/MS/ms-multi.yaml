@@ -57,11 +57,13 @@ components:
 boot:
   components:
     experiment_context_node_0:
+      is_parallel: false   # boot has no PWQ quantum; RR icount keeps the WWT setup timers at vt 0 (as ms-single-2nic)
       latencies_ns_list: [1000000]
       syncs_list: ["false"]
       interaction_script: /home/dev/qflex/conf/MS/expects/boot_savevm_booted_master.exp
       # interactive_tmux: true
     experiment_context_node_1:
+      is_parallel: false   # boot has no PWQ quantum; RR icount keeps the WWT setup timers at vt 0 (as ms-single-2nic)
       latencies_ns_list: [1000000]
       syncs_list: ["false"]
       interaction_script: /home/dev/qflex/conf/MS/expects/boot_savevm_booted_wait.exp
