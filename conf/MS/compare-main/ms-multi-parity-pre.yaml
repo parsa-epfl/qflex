@@ -1,6 +1,6 @@
 # Parity harness, label "pre": the pre-first-commit build (see parity-switch-pre-tmp.sh) of the 2-node MS
 # topology, relocated to /mnt/sdc so the reference on /mnt/sdb is never written. Legacy-list schema on purpose.
-extends: ms-multi
+extends: ../ms-multi
 
 _leaf_defaults:
   working_folder: /mnt/sdc/testing/parity/

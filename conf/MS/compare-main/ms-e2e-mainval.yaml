@@ -1,0 +1,6 @@
+extends: ms-e2e
+
+components:
+  experiment_context:
+    experiment_name: media-streaming-e2e-mainval
+    image_name: root-e2e-mainval.qcow2

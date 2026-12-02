@@ -1,0 +1,5 @@
+extends: ms-main-ckpt-ours
+
+components:
+  experiment_context:
+    experiment_name: media-streaming-main-ckpt-ours-nov17

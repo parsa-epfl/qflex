@@ -447,8 +447,8 @@ class ExperimentContext(BaseModel):
             else:
                 own_path = f"{self.image_folder}/{self.image_name}"
                 if self._is_node_level_setup and not os.path.exists(own_path):
-                    print(f"Per-node image {own_path} missing; copying parent {self.parent_image_name} into it...")
-                    os.system(f"rsync -ah --info=progress2 {self.image_folder}/{self.parent_image_name} {own_path}")
+                    print(f"Per-node image {own_path} missing; copying {self.parent_image_name or self.original_image_name} into it...")
+                    os.system(f"rsync -ah --info=progress2 {self.image_folder}/{self.parent_image_name or self.original_image_name} {own_path}")
                 self.image_address = own_path
         else:
             # Single-node only: seed image_name from an optional pristine original when it doesn't

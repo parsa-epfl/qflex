@@ -1,0 +1,9 @@
+extends: ms-sdc
+
+components:
+  experiment_context:
+    experiment_name: media-streaming-ours-main
+    image_name: root-single-ours-main.qcow2
+    # FW time discipline as in main's run (-quantum, check_period 53000)
+    is_parallel: true
+    check_period_quantum_coeff: 53

@@ -1,0 +1,8 @@
+extends: ms-sdc
+
+components:
+  experiment_context:
+    # end-to-end rows: fresh copy of the pristine prebuilt 1c/ms disk, main's FW time discipline
+    original_image_name: root-prebuilt-ms.qcow2
+    is_parallel: true
+    check_period_quantum_coeff: 53

@@ -1,6 +1,6 @@
 # Parity harness, label "latest": the branch-head build of the same topology (legacy neighbour lists
 # inherited from ms-multi; the factory translates them to nics, peer NIC 0).
-extends: ms-multi
+extends: ../ms-multi
 
 _leaf_defaults:
   working_folder: /mnt/sdc/testing/parity/

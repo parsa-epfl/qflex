@@ -1,0 +1,9 @@
+# Nov 2026 probe of the parity machine on main's loaded disk; shares ms-e2e-parity's machine block.
+extends: ms-e2e-parity
+components:
+  experiment_context:
+    experiment_name: media-streaming-ours-parity
+    image_name: root-single-ours-parity.qcow2
+    original_image_name: root-single-main.qcow2
+    is_parallel: false
+    check_period_quantum_coeff: 10

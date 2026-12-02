@@ -1,0 +1,15 @@
+extends: ../ms
+
+_leaf_defaults:
+  partition_count: 22
+
+components:
+  experiment_context:
+    is_parallel: false   # MS_base defaults before Dec 2026 (ms-e2e / ms-fresh-main turn it back on)
+    check_period_quantum_coeff: 10
+    working_folder: /mnt/sdc/multi-node
+    image_folder: /mnt/sdc/multi-node/images
+    # main's brand-fresh 1c/ms disk (base/booted/loaded); each experiment copies it to its own image_name
+    original_image_name: root-single-main.qcow2
+    sample_size: 500
+    acceptable_error: 0.05

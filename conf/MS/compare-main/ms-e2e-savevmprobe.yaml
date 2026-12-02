@@ -1,0 +1,11 @@
+extends: ms-e2e-mainval
+
+components:
+  experiment_context:
+    # savevm deadlock probe on E1's own disk + booted snapshot; E1 is recreated from boot afterwards
+    experiment_name: media-streaming-e2e-savevmprobe
+
+load:
+  components:
+    experiment_context:
+      interaction_script: /home/dev/qflex/conf/MS/compare-main/expects/savevm_probe_single.exp

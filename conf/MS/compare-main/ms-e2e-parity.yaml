@@ -1,0 +1,55 @@
+extends: ms-e2e
+
+components:
+  experiment_context:
+    experiment_name: media-streaming-e2e-parity
+    image_name: root-e2e-parity.qcow2
+    machine:   # the pre-merge (parity) machine; everything else keeps main's defaults
+      btb_set: 4096
+      btb_way: 4
+      l1i_set: 128
+      l1i_way: 8
+      l1d_set: 128
+      l1d_way: 8
+      itlb_assoc: 48
+      dtlb_assoc: 48
+      stlb_set: 1024
+      stlb_way: 4
+      sms_prefetching: false
+      uncore_freq_ghz: 2.0
+      fag_faddrs: 8
+      fag_bpreds: 2
+      ufetch_faq: 192
+      ufetch_flines: 2
+      ufetch_finst: 8
+      ufetch_miss_queue_size: 8
+      decoder_fiq: 48
+      decoder_dispatch: 8
+      uarch_rob: 140
+      uarch_sb: 12
+      uarch_naw_bypass_sb: 0
+      uarch_retire: 4
+      uarch_num_int_alu: 5
+      uarch_legacy_timing: 1
+      uarch_int_alu_op_pipeline_reset_time: 1
+      uarch_int_mult_op_latency: 3
+      uarch_int_mult_op_pipeline_reset_time: 1
+      uarch_int_div_op_latency: 16
+      uarch_int_div_op_pipeline_reset_time: 6
+      uarch_num_fp_alu: 2
+      uarch_fp_add_op_pipeline_reset_time: 1
+      uarch_fp_cmp_op_pipeline_reset_time: 1
+      uarch_fp_cvt_op_pipeline_reset_time: 1
+      uarch_num_fp_mult: 2
+      uarch_fp_mult_op_pipeline_reset_time: 2
+      uarch_fp_div_op_pipeline_reset_time: 5
+      uarch_fp_sqrt_op_pipeline_reset_time: 5
+      l1d_tag_lat: 1
+      l1d_dup_tag_issue_lat: 1
+      l1d_data_lat: 2
+      l1d_data_issue_lat: 1
+      l1d_maf_issue_lat: 1
+      l2_tag_lat: 1
+      l2_tag_issue_lat: 1
+      l2_data_lat: 3
+      l2_data_issue_lat: 1

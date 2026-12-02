@@ -1,10 +1,12 @@
-extends: ms
+extends: ../ms
 
 _leaf_defaults:
   partition_count: 22
 
 components:
   experiment_context:
+    is_parallel: false   # MS_base defaults before Dec 2026 (ms-e2e / ms-fresh-main turn it back on)
+    check_period_quantum_coeff: 10
     experiment_name: media-streaming-lr-new
     sample_size: 500
     acceptable_error: 0.05

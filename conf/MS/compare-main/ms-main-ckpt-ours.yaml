@@ -1,0 +1,8 @@
+extends: ms-sdc
+
+components:
+  experiment_context:
+    # timing phase only, on main's 500 checkpoints (hard-linked copy of media-streaming-main-fresh)
+    experiment_name: media-streaming-main-ckpt-ours
+    image_name: root-single-main.qcow2
+    is_parallel: true

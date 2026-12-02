@@ -1,24 +1,25 @@
 _leaf_defaults:
   _target_: commands.config.create_experiment_context
   quantum_size: 1000
-  check_period_quantum_coeff: 10
+  check_period_quantum_coeff: 53
   core_count: 1
   doubled_vcpu: false
   llc_size_per_tile_mb: 2
-  is_parallel: false
+  is_parallel: true
   network: none
   population_seconds: 5
-  memory_gb: 32
+  memory_gb: 64
   workload_name: media-streaming
-  image_folder: /mnt/sdb/multi-node-experiments/image-1c/ms/
-  working_folder: /mnt/sdb/multi-node-experiments/
-  image_name: root.qcow2
+  image_folder: /mnt/sdc/multi-node/images
+  working_folder: /mnt/sdc/multi-node
+  image_name: root-prebuilt-ms.qcow2
   use_image_directly: true
   sample_size: 500
+  acceptable_error: 0.05
   warming_ratio: 2
   measurement_ratio: 8
   stat_interval_cycles: 100000
-  partition_count: 23
+  partition_count: 22
 
 
 
