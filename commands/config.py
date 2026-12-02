@@ -10,6 +10,7 @@ import pandas
 
 from .workload import Workload, CoreGroup, create_workload
 from .nic import NicLink
+from .machine import Machine
 from .prebuilt import get_prebuilt_folder, load_prebuilt_config, parse_memory_gb
 
 # Memory controller locations (mesh node ids) per supported core count. Flexus and WormCache lay the cores out
@@ -93,6 +94,7 @@ class SimulationContext(BaseModel):
     check_period_quantum_coeff: float = Field(default=53.0, description="Coefficient to determine the check period based on quantum size")
     use_cd_rom: bool = Field(default=False, description="Whether to use a CD-ROM for initial setup.")
     machine_freq_ghz: float = Field(default=2.0, description="Frequency of the simulated cores in GHz, converts IPC to instructions per ns")
+    machine: Machine = Field(default_factory=Machine, description="Microarchitecture knobs shared by the Flexus and WormCache configs")
 
 def get_qemu_nic_option(network: str) -> str:
     if 'none' == network.strip().lower():
@@ -113,6 +115,7 @@ def create_simulation_context(
     check_period_quantum_coeff: float=53.0,
     use_cd_rom: bool=False,
     machine_freq_ghz: float=2.0,
+    machine: Optional[Machine]=None,
 ) -> SimulationContext:
     l2_way = 16
     if core_count not in MEMORY_CONTROLLER_POSITIONS:
@@ -137,6 +140,7 @@ def create_simulation_context(
         check_period_quantum_coeff=check_period_quantum_coeff,
         use_cd_rom=use_cd_rom,
         machine_freq_ghz=machine_freq_ghz,
+        machine=machine or Machine(),
     )
 
 # IPC-model coefficient columns of core_info.csv, in the order fw-qemu parses them
@@ -736,6 +740,7 @@ def create_experiment_context(
     check_period_quantum_coeff: Annotated[float, Field(description="Coefficient to determine the check period based on quantum size. The value multiplied by quantum size to get check period.")] = 53.0,
     use_cd_rom: Annotated[bool, Field(description="Whether to use a CD-ROM for initial setup.")] = False,
     machine_freq_ghz: Annotated[float, Field(description="Machine frequency in GHz.")] = 2.0,
+    machine: Annotated[Optional[Machine], Field(description="Microarchitecture knobs (commands/machine.py): a YAML dict or CLI key=value list; unset keys keep the defaults (main's Neoverse N1).")] = None,
     all_phantom_cores: Annotated[bool, Field(description="If True, this whole node has zero detailed-modeled cores: every core advances at the phantom IPC instead of being warmed/timed. How it's realized depends on multi_modal.")] = False,
     multi_modal: Annotated[bool, Field(description="Only meaningful when all_phantom_cores. True (default) = multi-fidelity: the phantom node runs a different binary (parallel qemu) with plugins dropped. False = uniform: same binary+plugins as every node, all cores phantom (libphantomkraken in timing, worm warming zero cores in FW).")] = True,
     # Multi-node parameters
@@ -778,6 +783,7 @@ def create_experiment_context(
     creation_kwargs = {k: v for k, v in locals().items()}
     is_group = len(sub_experiments) > 0
 
+    machine = machine if isinstance(machine, Machine) else Machine(**(machine or {}))
     # One NIC description, two spellings: `nics` is the source when given, the legacy lists otherwise (peer_nic 0).
     if nics:
         assert not neighbor_node_list, "give nics or neighbor_node_list, not both"
@@ -876,6 +882,7 @@ def create_experiment_context(
         check_period_quantum_coeff=check_period_quantum_coeff,
         use_cd_rom=use_cd_rom,
         machine_freq_ghz=machine_freq_ghz,
+        machine=machine,
     )
 
     

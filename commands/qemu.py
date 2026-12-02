@@ -22,14 +22,9 @@ def wrap_with_gdb(qemu_invocation: str, use_gdb: bool,
     return f"gdb -ex 'set confirm off' -ex run --args {qemu_invocation}{redirect}"
 
 
-# Flexus counts its cycles (the cycles= stop and stats interval of libqflex) on the uncore clock. At the 2 GHz core
-# clock (the pre-merge machine) one cycle is 0.5 ns, so 100000 cycles are 50 us: the unit of warming_ratio / measurement_ratio.
-UNCORE_FREQ_GHZ = 2.0
-
-
 def flexus_freq(simulation) -> str:
-    """libqflex freq=: the GHz of each simulated core, then of the uncore, e.g. "2:2:1" for 2 cores."""
-    return ":".join([f"{simulation.machine_freq_ghz:g}"] * simulation.core_count + [f"{UNCORE_FREQ_GHZ:g}"])
+    """libqflex freq=: the GHz of each simulated core, then of the uncore Flexus counts its cycles on, e.g. "2:2:1"."""
+    return ":".join([f"{simulation.machine_freq_ghz:g}"] * simulation.core_count + [f"{simulation.machine.uncore_freq_ghz:g}"])
 
 
 class QemuCommonArgParser:

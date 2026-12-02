@@ -37,6 +37,8 @@ def _cli_type_and_converter(inner_type):
                 return []
             return [parse(part.strip()) for part in stripped.split(",")]
         return str, convert
+    if hasattr(inner_type, "from_cli"):   # one model spelled as a string (Machine.from_cli: key=value,...)
+        return str, inner_type.from_cli
     return inner_type, None
 
 
