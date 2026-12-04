@@ -22,6 +22,7 @@ components:
 boot:
   components:
     experiment_context:
+      is_parallel: false   # boot has no PWQ quantum; RR icount keeps both self-link setup timers at vt 0
       nics:
         - {peer_node: 0, peer_nic: 1, dev: virtio-net-pci, latency_ns: 1000000, sync: false}
         - {peer_node: 0, peer_nic: 0, dev: virtio-net-pci, latency_ns: 1000000, sync: false}
