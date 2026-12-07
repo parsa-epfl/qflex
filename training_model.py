@@ -8,7 +8,7 @@ All coefficients are constrained to be >= 0.
 
 Model: NonIdleCycles = P * X^T
 where:
-  - NonIdleCycles = (core_cycles - halted_cycles) / FREQ  (in ns)
+  - NonIdleCycles = (core_cycles - halted_cycles) / frequency_ghz  (in ns)
   - X = FEATURE_NAMES = [bx_private_icache_miss, bx_private_dcache_miss, bx_shared_cache_miss,
          bx_bp_miss, bx_drain_store_buffer, bx_instruction]
   - P = vector of 6 non-negative coefficients (no offset)
@@ -37,8 +37,6 @@ from rich.text import Text
 from rich import box
 from rich.align import Align
 from rich.columns import Columns
-
-FREQ = 2
 
 # Features used for training - modify this list to include/exclude features
 FEATURE_NAMES = [
@@ -215,13 +213,17 @@ def load_data(csv_path: str) -> List[Dict]:
 
 
 def compute_differences(
-    data: List[Dict], interval_index: int, core_ids: list[int] | None = None
+    data: List[Dict],
+    interval_index: int,
+    freq: float,
+    core_ids: list[int] | None = None,
 ) -> List[Dict]:
     """
     Compute differences between consecutive sampling intervals for each core.
 
     interval_index: 0 means return first interval as-is, 1 means return diff between
                    second and first interval, 2 means diff between third and second, etc.
+    freq: Processor frequency in GHz, used to convert cycles to nanoseconds.
     core_ids: Optional list of core IDs to filter. If None, all cores are included.
     Returns list of diff samples for the specified interval.
     """
@@ -261,8 +263,8 @@ def compute_differences(
                 "core": curr["core"],
                 "sys_cycles": curr["sys_cycles"],
                 "interval": interval_index,
-                # NonIdleCycles = (core_cycles - halted_cycles) / FREQ (convert to ns)
-                "non_idle_cycles": (curr["core_cycles"] - curr["halted_cycles"]) / FREQ,
+                # Convert non-idle cycles to nanoseconds using the frequency in GHz.
+                "non_idle_cycles": (curr["core_cycles"] - curr["halted_cycles"]) / freq,
                 # Features (bx_* stats) - driven by FEATURE_NAMES
                 "bx_instruction": curr["bx_instruction"],
                 **{feature: curr[feature] for feature in FEATURE_NAMES},
@@ -280,12 +282,12 @@ def compute_differences(
                 "core": curr["core"],
                 "sys_cycles": curr["sys_cycles"],
                 "interval": interval_index,
-                # NonIdleCycles = (core_cycles - halted_cycles) / FREQ (convert to ns)
+                # Convert non-idle cycles to nanoseconds using the frequency in GHz.
                 "non_idle_cycles": (
                     (curr["core_cycles"] - curr["halted_cycles"])
                     - (prev["core_cycles"] - prev["halted_cycles"])
                 )
-                / FREQ,
+                / freq,
                 # Features (bx_* stats) - driven by FEATURE_NAMES
                 "bx_instruction": curr["bx_instruction"] - prev["bx_instruction"],
                 **{feature: curr[feature] - prev[feature] for feature in FEATURE_NAMES},
@@ -790,6 +792,12 @@ def main():
         help="Index of the sampling interval to use (0 = first interval, 1 = diff between second and first, etc.)",
     )
     parser.add_argument(
+        "--freq",
+        type=float,
+        required=True,
+        help="Processor frequency in GHz, used to convert cycles to nanoseconds",
+    )
+    parser.add_argument(
         "--test-ratio",
         type=float,
         default=0.5,
@@ -864,6 +872,9 @@ def main():
 
     if args.interval_index < 0:
         parser.error("interval_index must be non-negative")
+
+    if args.freq <= 0:
+        parser.error("--freq must be greater than 0")
 
     # Parse core groups
     core_groups = None
@@ -954,7 +965,9 @@ def main():
                 continue
 
             # Compute differences for this group
-            diffs = compute_differences(data, args.interval_index, valid_cores)
+            diffs = compute_differences(
+                data, args.interval_index, args.freq, valid_cores
+            )
 
             # Filter low non-idle-cycle samples
             if args.min_non_idle_cycles > 0.0:
@@ -1043,7 +1056,7 @@ def main():
         # Single model for all cores
         console.print("\n[bold cyan]Training single model for all cores...[/bold cyan]")
 
-        diffs = compute_differences(data, args.interval_index)
+        diffs = compute_differences(data, args.interval_index, args.freq)
         console.print(
             f"[cyan]Generated {len(diffs)} sampling units (aggregated across cores)[/cyan]"
         )
@@ -1190,7 +1203,7 @@ def main():
     json_data = {
         "format_version": 1,
         "source": "training_model",
-        "freq_ghz": FREQ,
+        "freq_ghz": args.freq,
         "FEATURE_NAMES": FEATURE_NAMES,
         "interval_index": args.interval_index,
         "random_seed": args.seed,

@@ -28,7 +28,6 @@ from rich import box
 
 console = Console()
 
-FREQ = 2  # GHz - frequency for converting cycles to nanoseconds
 MIN_SAMPLES = 30  # Minimum samples per ASID for training
 
 # Feature names (must match CSV column names)
@@ -43,7 +42,11 @@ FEATURE_NAMES = [
 
 
 def load_and_build_records(
-    csv_path: str, cycle_start: int, cycle_end: int, min_non_idle: float = 0.0
+    csv_path: str,
+    cycle_start: int,
+    cycle_end: int,
+    freq: float,
+    min_non_idle: float = 0.0,
 ) -> List[Dict]:
     """
     Load timing.csv and build moment records grouped by (snapshot_id, core, asid).
@@ -56,6 +59,8 @@ def load_and_build_records(
     Records whose non_idle_cycles < min_non_idle are discarded. This filters out
     very short moments (e.g. ASID-change boundaries at the edge of the cycle range)
     that carry too little signal and can degrade regression quality.
+
+    freq is the processor frequency in GHz, used to convert cycles to nanoseconds.
 
     Returns: List of records with keys:
         snapshot_idx, asid, core_id, non_idle_cycles, <FEATURE_NAMES>
@@ -119,7 +124,7 @@ def load_and_build_records(
                 delta_halted = int(row_end["halted_cycles"]) - int(
                     current_halted_cycles_start
                 )
-                non_idle = (delta_core - delta_halted) / FREQ
+                non_idle = (delta_core - delta_halted) / freq
 
                 if non_idle >= min_non_idle:
                     record: Dict[str, Any] = {
@@ -143,7 +148,7 @@ def load_and_build_records(
         delta_halted = int(last_row["halted_cycles"]) - int(
             current_halted_cycles_start
         )
-        non_idle = (delta_core - delta_halted) / FREQ
+        non_idle = (delta_core - delta_halted) / freq
 
         if non_idle >= min_non_idle:
             record = {
@@ -327,6 +332,12 @@ def main():
         "csv_file", type=str, help="Path to timing.csv produced by collect.py"
     )
     parser.add_argument(
+        "--freq",
+        type=float,
+        required=True,
+        help="Processor frequency in GHz, used to convert cycles to nanoseconds",
+    )
+    parser.add_argument(
         "--cycle-range",
         type=str,
         required=True,
@@ -402,6 +413,9 @@ def main():
     if args.test_ratio < 0 or args.test_ratio > 1:
         parser.error("--test-ratio must be between 0 and 1")
 
+    if args.freq <= 0:
+        parser.error("--freq must be greater than 0")
+
     # Load timing.csv and build moment records
     console.print(f"[bold green]Loading {args.csv_file}...[/bold green]")
     if args.min_non_idle > 0:
@@ -409,7 +423,7 @@ def main():
             f"[dim]Filtering records with non_idle_cycles < {args.min_non_idle}[/dim]"
         )
     all_records = load_and_build_records(
-        args.csv_file, cycle_start, cycle_end, args.min_non_idle
+        args.csv_file, cycle_start, cycle_end, args.freq, args.min_non_idle
     )
 
     console.print(f"[green]Collected {len(all_records)} records total[/green]")
@@ -550,7 +564,7 @@ def main():
     json_data = {
         "format_version": 1,
         "source": "training_by_asid",
-        "freq_ghz": FREQ,
+        "freq_ghz": args.freq,
         "feature_names": FEATURE_NAMES,
         "cycle_range_start": cycle_start_val,
         "cycle_range_end": cycle_end_val,
