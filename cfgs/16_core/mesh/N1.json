@@ -1,0 +1,35 @@
+{
+  "l1i_sets": 256,
+  "l1i_associativity": 4,
+
+  "l1d_sets": 256,
+  "l1d_associativity": 4,
+
+  "l2_sets": 16384,
+  "l2_associativity": 16,
+  "l2_slice_count": 16,
+
+  "itlb_sets": 1,
+  "itlb_associativity": 64,
+
+  "dtlb_sets": 1,
+  "dtlb_associativity": 64,
+
+  "stlb_sets": 256,
+  "stlb_associativity": 5,
+  "stlb_inclusion": "Exclusive",
+
+  "directory": {
+    "type": "Standard",
+    "sets": 8192,
+    "associativity": 16
+  },
+
+  "directory_slice_count": 16,
+
+  "btb_sets": 2048,
+  "btb_associativity": 3,
+
+  "pht_sets": 1024,
+  "pht_associativity": 16
+}
