@@ -376,7 +376,7 @@ expect {
 # Load.log so we're certain the per-node save finalised before we touch the
 # sentinel.
 puts "master: savevm command returned; polling Load.log for 'savevm log 7'..."
-wait_for_substring "$exp_folder/Load.log" "savevm log 7" $BUDGET_CHECKPOINTING_S
+wait_for_substring "$exp_folder/Load.log" "= savevm log 7 =" $BUDGET_CHECKPOINTING_S
 puts "master: saw 'savevm log 7' — distributed savevm-loaded-server finalised."
 
 # Write the first load-phase sentinel: "master finished savevm loaded-server".
@@ -412,7 +412,7 @@ expect {
 # Confirm the SECOND log 7 — Load.log already contains the first one from
 # `savevm loaded-server`, so we wait for count >= 2.
 puts "master: savevm loaded returned; polling Load.log for second 'savevm log 7'..."
-wait_for_substring "$exp_folder/Load.log" "savevm log 7" $BUDGET_CHECKPOINTING_S 2
+wait_for_substring "$exp_folder/Load.log" "= savevm log 7 =" $BUDGET_CHECKPOINTING_S 2
 puts "master: saw second 'savevm log 7' — savevm-loaded finalised."
 
 # 10 s host settle, then write the final sentinel.

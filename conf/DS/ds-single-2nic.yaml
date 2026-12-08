@@ -2,12 +2,13 @@ extends: ds
 
 # Single-node DS whose guest has TWO PDES NICs wired to each other: NIC 0 <-> NIC 1 of this same node 0. The
 # YCSB client (own network namespace on NIC 1) reaches Cassandra (NIC 0, 192.168.100.1) over the PDES wire instead
-# of the guest loopback; see expects/load_savevm_loaded_single_2nic.exp. Same image as `ds` (its tags are replaced).
+# of the guest loopback; see expects/load_savevm_loaded_single_2nic.exp. Own copy of the `ds` disk (root-single-2nic.qcow2).
 # Rings: pdes_0n0_to_0n1 / pdes_0n1_to_0n0 (pdes_<node>n<nic>_to_<peer>n<peer_nic>).
 components:
   experiment_context:
     _base_: _leaf_defaults
     experiment_name: data-serving-single-node-2nic-0
+    image_name: root-single-2nic.qcow2
     node_number: 0
     nics:
       - {peer_node: 0, peer_nic: 1, dev: virtio-net-pci, latency_ns: 100000, sync: true}
