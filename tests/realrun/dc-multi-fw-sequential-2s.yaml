@@ -14,6 +14,6 @@ fw:
     check_period_quantum_coeff: 10
   components:
     experiment_context_node_0:
-      latencies_ns_list: [1000000]
+      nics: [{peer_node: 1, peer_nic: 0, dev: virtio-net-pci, latency_ns: 1000000, sync: true}]
     experiment_context_node_1:
-      latencies_ns_list: [1000000]
+      nics: [{peer_node: 0, peer_nic: 0, dev: virtio-net-pci, latency_ns: 1000000, sync: true}]

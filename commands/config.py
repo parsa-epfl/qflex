@@ -793,7 +793,7 @@ def create_experiment_context(
     machine = machine if isinstance(machine, Machine) else Machine(**(machine or {}))
     # One NIC description, two spellings: `nics` is the source when given, the legacy lists otherwise (peer_nic 0).
     if nics:
-        assert not neighbor_node_list, "give nics or neighbor_node_list, not both"
+        assert not (neighbor_node_list or latencies_ns_list or syncs_list or pdes_net_devs), "give nics or the legacy neighbor lists, not both"
         nics = [n if isinstance(n, NicLink) else NicLink(**n) for n in nics]
         neighbor_node_list = [n.peer_node for n in nics]
         latencies_ns_list = [n.latency_ns for n in nics]

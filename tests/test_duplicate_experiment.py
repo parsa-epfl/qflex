@@ -45,19 +45,13 @@ components:
     _name_: node_0
     experiment_name: {name}-node-0
     node_number: 0
-    neighbor_node_list: [1]
-    pdes_net_devs: ["virtio-net-pci"]
-    latencies_ns_list: [100000]
-    syncs_list: ["true"]
+    nics: [{{peer_node: 1, peer_nic: 0, dev: virtio-net-pci, latency_ns: 100000, sync: true}}]
   experiment_context_node_1:
     _base_: _leaf_defaults
     _name_: node_1
     experiment_name: {name}-node-1
     node_number: 1
-    neighbor_node_list: [0]
-    pdes_net_devs: ["virtio-net-pci"]
-    latencies_ns_list: [100000]
-    syncs_list: ["true"]
+    nics: [{{peer_node: 0, peer_nic: 0, dev: virtio-net-pci, latency_ns: 100000, sync: true}}]
     wait_for_nodes: [0]
 """
 

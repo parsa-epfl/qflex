@@ -49,22 +49,20 @@ def test_script_invokes_expected_qflex_command(script, expected_substrings):
     # Boot: relaxed wire (Alpine deadlocks under sync=true / 100us) + tmux.
     ("boot", "experiment_context_node_0", {
         "interactive_tmux": True,
-        "latencies_ns_list": [1000000],
-        "syncs_list": ["false"],
+        "nics": [{"peer_node": 1, "peer_nic": 0, "dev": "virtio-net-pci", "latency_ns": 1000000, "sync": False}],
     }),
     ("boot", "experiment_context_node_1", {
         "interactive_tmux": True,
-        "latencies_ns_list": [1000000],
-        "syncs_list": ["false"],
+        "nics": [{"peer_node": 0, "peer_nic": 0, "dev": "virtio-net-pci", "latency_ns": 1000000, "sync": False}],
     }),
-    # Load: tmux on; syncs_list stays at the leaf default (["true"]).
+    # Load: tmux on; the wire stays at the leaf's own nics (100 us, sync).
     ("load", "experiment_context_node_0", {
         "interactive_tmux": True,
-        "syncs_list": ["true"],
+        "nics": [{"peer_node": 1, "peer_nic": 0, "dev": "virtio-net-pci", "latency_ns": 100000, "sync": True}],
     }),
-    # Initialize: leaf default already carries syncs_list=["true"]; no overlay needed.
+    # Initialize: the leaf's own nics already carry sync; no overlay needed.
     ("initialize", "experiment_context_node_0", {
-        "syncs_list": ["true"],
+        "nics": [{"peer_node": 1, "peer_nic": 0, "dev": "virtio-net-pci", "latency_ns": 100000, "sync": True}],
     }),
 ])
 def test_dc_multi_yaml_phase_overlays(cmd_name, component, expected_fields):

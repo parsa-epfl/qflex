@@ -1,6 +1,6 @@
 # Init-phase variant: parallel mode (is_parallel=true).
 # PWQ=100000 (100 us intra-machine quantum_size), MNQ=1000000 (1 ms inter-machine
-# latencies_ns_list = WWT's quantum_ns via pdes-wwt.c:68).
+# nics[].latency_ns = WWT's quantum_ns via pdes-wwt.c:68).
 # Used by test_chained_pipeline.py::test_04a_init_warm_parallel_after_test_04.
 extends: dc-multi
 
@@ -12,6 +12,6 @@ initialize:
     check_period_quantum_coeff: 10
   components:
     experiment_context_node_0:
-      latencies_ns_list: [1000000]
+      nics: [{peer_node: 1, peer_nic: 0, dev: virtio-net-pci, latency_ns: 1000000, sync: true}]
     experiment_context_node_1:
-      latencies_ns_list: [1000000]
+      nics: [{peer_node: 0, peer_nic: 0, dev: virtio-net-pci, latency_ns: 1000000, sync: true}]

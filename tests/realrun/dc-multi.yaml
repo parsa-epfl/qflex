@@ -29,8 +29,8 @@ components:
     telnet_port: 55782
 
 # Boot: relaxed wire (Alpine freezes under sync=true / 100us), loadvm boot-login,
-# per-node interaction scripts (master/follower differ). latencies_ns_list and
-# syncs_list are hardcoded per-leaf in multi.yaml so the override
+# per-node interaction scripts (master/follower differ). nics (latency, sync)
+# are hardcoded per-leaf in multi.yaml so the override
 # has to land on the component, not on _leaf_defaults. interactive_tmux:false
 # explicitly opts back to Path A (interaction_script) — multi.yaml's
 # boot overlay sets it true for the convenience-script (boot.sh) users, but
@@ -41,12 +41,10 @@ boot:
     interactive_tmux: false
   components:
     experiment_context_node_0:
-      latencies_ns_list: [1000000]
-      syncs_list: ["false"]
+      nics: [{peer_node: 1, peer_nic: 0, dev: virtio-net-pci, latency_ns: 1000000, sync: false}]
       interaction_script: /home/dev/qflex/tests/realrun/loaded_test_create_master.exp
     experiment_context_node_1:
-      latencies_ns_list: [1000000]
-      syncs_list: ["false"]
+      nics: [{peer_node: 0, peer_nic: 0, dev: virtio-net-pci, latency_ns: 1000000, sync: false}]
       interaction_script: /home/dev/qflex/tests/realrun/loaded_test_create_follower.exp
 
 # Load: same script for both leaves; re-savevms loaded-test with a long-running

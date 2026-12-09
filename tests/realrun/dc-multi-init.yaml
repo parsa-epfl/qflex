@@ -23,8 +23,7 @@ components:
     interaction_script: /home/dev/qflex/tests/realrun/boot_login_savevm.exp
     serial_telnet_port: 55671
     telnet_port: 55771
-    latencies_ns_list: [1000000]
-    syncs_list: ["false"]
+    nics: [{peer_node: 1, peer_nic: 0, dev: virtio-net-pci, latency_ns: 1000000, sync: false}]
 
   experiment_context_node_1:
     experiment_name: qflex_test_multi-node-1
@@ -32,8 +31,7 @@ components:
     interaction_script: /home/dev/qflex/tests/realrun/boot_login_wait.exp
     serial_telnet_port: 55672
     telnet_port: 55772
-    latencies_ns_list: [1000000]
-    syncs_list: ["false"]
+    nics: [{peer_node: 0, peer_nic: 0, dev: virtio-net-pci, latency_ns: 1000000, sync: false}]
 
 # Override the multi.yaml boot overlay (interactive_tmux: true for
 # boot.sh users) — tests drive QEMU via the expect interaction_scripts above,
