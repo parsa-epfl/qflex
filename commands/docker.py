@@ -174,6 +174,7 @@ class DockerStarter(Executor):
         -v {cwd}/qflex:/home/dev/qflex/qflex \
         -v {cwd}/result.py:/home/dev/qflex/result.py \
         -v {cwd}/collect.py:/home/dev/qflex/collect.py \
+        -v {cwd}/compare.py:/home/dev/qflex/compare.py \
         -v {cwd}/result_new.py:/home/dev/qflex/result_new.py \
         -v {cwd}/requirements.txt:/home/dev/qflex/requirements.txt \
         {sample_scripts} \

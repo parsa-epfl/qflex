@@ -14,6 +14,8 @@ from commands.run_idx import RunIdxCommand
 from commands.full_timing import FullTimingCommand
 from commands.run_single_partition import RunSinglePartitionCommand
 from commands.result import RunResultCommand, TrainCommand, read_next_sample_size
+from commands.compare import CompareCommand
+from commands.report_data_movement import ReportDataMovementCommand
 from commands.duplicate_experiment import DuplicateExperiment
 from commands.remove_experiment import RemoveExperiment
 from commands.statistical_sample import StatisticalSampleCommand
@@ -133,7 +135,7 @@ def generate_test_communication(
     Resume the `loaded` snapshot and let the running workload generate traffic for --duration-seconds
     of GUEST time, capturing data-movement counters (guest /proc/net/dev + /proc/interrupts; and, for
     multi-node, the PDES cross-node wire bytes/#chunks). Does NOT savevm and does NOT modify the qcow
-    (runs on a per-leaf cp -u copy). Produces files that `result`/result_new read if present. Diagnostic
+    (runs on a per-leaf cp -u copy). `report-data-movement` reads the produced files. Diagnostic
     only — separate from the timing sweep; measures no U-IPC.
     """
     gen_comm_executor = GenerateTestCommunication(
@@ -295,6 +297,34 @@ def result(
     leaves = [l for l in (experiment_context.sub_experiments or [experiment_context]) if not l.all_phantom_cores]
     if any(read_next_sample_size(leaf) > leaf.sample_size for leaf in leaves):
         raise typer.Exit(255)
+
+
+@app.command()
+@data_class_wrap(create_experiment_context, name="experiment_context")
+def compare(experiment_context: ExperimentContext):
+    """
+    Compare the average U-IPC of this experiment against the experiments in compare_baselines (the YAML's
+    `compare:` block, or --compare-baselines <yaml> repeated, in chain order) from their timing.csv: one baseline
+    is a pair, several are a chain (every step, the whole chain, each step's share). Run result on every experiment
+    first. The measurement window and acceptable_error are this experiment's; compare_simultaneous asks for one
+    confidence level over all statements. Prints the tables per measured node.
+    """
+    if not experiment_context.compare_baselines:
+        raise typer.BadParameter("compare_baselines is empty: set it in the YAML's compare: block or pass --compare-baselines <yaml>.")
+    from dep_injection.builder import build_experiment_context
+    baselines = [build_experiment_context(path, cmd_name="compare") for path in experiment_context.compare_baselines]
+    CompareCommand(experiment_context, baselines, experiment_context.compare_simultaneous).execute(to_stdio=True, run_in_background=False)
+
+
+@app.command(name="report-data-movement")
+@data_class_wrap(create_experiment_context, name="experiment_context")
+def report_data_movement(experiment_context: ExperimentContext):
+    """
+    Print the data-movement report of generate-test-communication (result_new.py): guest /proc/net/dev and
+    /proc/interrupts deltas and, for multi-node, the PDES wire counters, per measured node. Needs result
+    (timing.csv) and generate-test-communication (the captures) to have run on this experiment.
+    """
+    ReportDataMovementCommand(experiment_context).execute(to_stdio=True, run_in_background=False)
 
 
 @app.command()

@@ -24,6 +24,14 @@ endif
 test-verbose:
 	python -m pytest tests/ -v -s --tb=long
 
+# Run one dry-run test (or file) by pytest nodeid:
+#     make test-one TEST=tests/test_compare.py[::test_name]
+test-one:
+ifndef TEST
+	$(error TEST is not set. Usage: make test-one TEST=tests/test_compare.py[::test_name])
+endif
+	python -m pytest -v --tb=long $(TEST)
+
 # Run a single real-mode test (or file). Sets QFLEX_REAL_RUN_TESTS=1 so the
 # real-run gate opens, then runs the pytest nodeid you pass via TEST=...
 # Example:

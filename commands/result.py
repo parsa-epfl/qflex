@@ -75,6 +75,21 @@ def backup_and_replace_core_info(new_core_info: str) -> list[str]:
     ]
 
 
+def measured_unit(exp: ExperimentContext) -> tuple[int, int]:
+    """(start interval, interval count) of the measurement window in units of stat_interval_cycles."""
+    if exp.full_timing:   # one mean over every dumped window after the detailed-warming prefix
+        points = len(glob.glob(f"{exp.get_experiment_folder_address()}/run/partition_0/result_0/all.measurement.0*.log"))
+        return exp.warming_ratio, points - exp.warming_ratio
+    return exp.warming_ratio, exp.measurement_ratio
+
+
+def window_flags(exp: ExperimentContext) -> str:
+    """result.py / compare.py flags selecting the measurement window, core groups and error bound of an experiment."""
+    start, count = measured_unit(exp)
+    core_groups_arg = f'--core-groups "{exp.workload.core_groups_arg()}"' if exp.workload.core_groups_arg() else ""
+    return f"--unit-size {count} --start-interval {start} {core_groups_arg} --error {exp.acceptable_error}"
+
+
 class RunResultCommand(Executor):
     """
     Collects the detailed simulation results into timing.csv (collect.py) and analyzes the sampling error of
@@ -87,14 +102,6 @@ class RunResultCommand(Executor):
     def __init__(self, experiment_context: ExperimentContext, allow_incomplete: bool = False):
         self.experiment_context = experiment_context
         self.allow_incomplete = allow_incomplete
-
-    def measured_unit(self) -> tuple[int, int]:
-        """(start interval, interval count) of the measurement window in units of stat_interval_cycles."""
-        exp = self.experiment_context
-        if exp.full_timing:   # one mean over every dumped window after the detailed-warming prefix
-            points = len(glob.glob(f"{exp.get_experiment_folder_address()}/run/partition_0/result_0/all.measurement.0*.log"))
-            return exp.warming_ratio, points - exp.warming_ratio
-        return exp.warming_ratio, exp.measurement_ratio
 
     def cmd(self) -> str | list[str]:
         exp = self.experiment_context
@@ -115,8 +122,6 @@ class RunResultCommand(Executor):
                 raise RuntimeError(f"Error: {message}\nFix the failures and run them again, or pass --allow-incomplete to analyze the results anyway.")
             print(f"Warning: {message}", file=sys.stderr)
 
-        start, count = self.measured_unit()
-        core_groups_arg = f'--core-groups "{exp.workload.core_groups_arg()}"' if exp.workload.core_groups_arg() else ""
         return [
             f"cd {folder}",
             # collect.py walks the current folder for result_* directories, so run it in ./run
@@ -126,8 +131,7 @@ class RunResultCommand(Executor):
             "cd ..",
             "echo collected detailed simulation results into timing.csv",
             # 255 = bound not met: NEXT_SAMPLE_SIZE is written, the phase itself did its job.
-            f"{sys.executable} ./result.py --timing-csv ./timing.csv --unit-size {count} --start-interval {start} "
-            f"{core_groups_arg} --error {exp.acceptable_error}; rc=$?; "
+            f"{sys.executable} ./result.py --timing-csv ./timing.csv {window_flags(exp)}; rc=$?; "
             f'if [ $rc -eq {RESULT_UNMET_RC} ]; then echo "[result] sampling error bound not met; next sample size in {NEXT_SAMPLE_SIZE_FILE}"; exit 0; fi; exit $rc',
         ]
 

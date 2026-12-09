@@ -204,6 +204,8 @@ class ExperimentContext(BaseModel):
     start_point: str = Field(default="boot", description="Pipeline phase the `simulate` command starts from. One of: boot, load, initialize, fw, partition, run-partition. Only the `simulate` command consumes this; every other phase ignores it.")
     end_point: str = Field(default="run-partition", description="Pipeline phase the `simulate` command stops at (inclusive). One of: boot, load, initialize, fw, partition, run-partition, result. Defaults to run-partition; set to result to also aggregate. Only the `simulate` command consumes this; every other phase ignores it.")
     acceptable_error: float = Field(default=0.05, description="Acceptable sampling error of the U-IPC estimate that `result` sizes the sample against (0.05 = 5 %).")
+    compare_baselines: List[str] = Field(default=[], description="YAMLs of the experiments `compare` measures this one against, in chain order (same spelling as -c, e.g. conf/MS/ms.yaml). Only `compare` consumes this.")
+    compare_simultaneous: bool = Field(default=False, description="`compare`: Bonferroni-corrected z so every difference statement of the chain holds together at the confidence level.")
     full_timing: bool = Field(default=False, description="Timing as ONE continuous detailed run from init_warmed (no FW sampling units): `simulate` chains boot, load, initialize, full-timing, result; `result` reports one mean over the run.")
     full_timing_cycles: int = Field(default=0, description="Cycle budget of the full-timing run; 0 = the whole population (population_seconds x machine_freq_ghz x 1e9).")
     pdes_net_devs: List[str] = Field(default=[], description="List of network device models (e.g., 'e1000', 'virtio-net-pci') to use for each neighbor node in multi-node setup.")
@@ -496,6 +498,8 @@ class ExperimentContext(BaseModel):
            "collect.py",
            "training_model.py",
            "training_by_asid.py",
+           "compare.py",
+           "result_new.py",
         ]
         for file in root_sls:
             os.system(f"cp -u ./{file} {self.get_experiment_folder_address()}/{file}")
@@ -770,6 +774,8 @@ def create_experiment_context(
     start_point: Annotated[str, Field(description="Pipeline phase the `simulate` command starts from. One of: boot, load, initialize, fw, partition, run-partition. Only the `simulate` command consumes this; other phases ignore it.")] = "boot",
     end_point: Annotated[str, Field(description="Pipeline phase the `simulate` command stops at (inclusive). One of: boot, load, initialize, fw, partition, run-partition, result. Defaults to run-partition; set to result to also aggregate. Only the `simulate` command consumes this; other phases ignore it.")] = "run-partition",
     acceptable_error: Annotated[float, Field(description="Acceptable sampling error of the U-IPC estimate that `result` sizes the sample against (REQUIRED_SAMPLE_SIZE); 0.05 = 5 %.")] = 0.05,
+    compare_baselines: Annotated[Optional[List[str]], Field(description="YAMLs of the experiments `compare` measures this one against, in chain order (same spelling as -c, e.g. conf/MS/ms.yaml). Only `compare` consumes this.")] = None,
+    compare_simultaneous: Annotated[bool, Field(description="`compare`: Bonferroni-corrected z so every difference statement of the chain holds together at the confidence level.")] = False,
     full_timing: Annotated[bool, Field(description="Timing as ONE continuous detailed run from init_warmed instead of FW sampling units: `simulate` chains boot, load, initialize, full-timing, result; `result` reports one mean over the run (REQUIRED/NEXT are meaningless then).")] = False,
     full_timing_cycles: Annotated[int, Field(description="Cycle budget of the full-timing run; 0 = the whole population (population_seconds x machine_freq_ghz x 1e9, e.g. 1e10 for a 5 s population at 2 GHz).")] = 0,
 ) -> ExperimentContext:
@@ -779,6 +785,7 @@ def create_experiment_context(
     pdes_net_devs = pdes_net_devs or []
     sub_experiments = sub_experiments or []
     wait_for_nodes = wait_for_nodes or []
+    compare_baselines = compare_baselines or []
 
     creation_kwargs = {k: v for k, v in locals().items()}
     is_group = len(sub_experiments) > 0
@@ -932,6 +939,8 @@ def create_experiment_context(
         start_point=start_point,
         end_point=end_point,
         acceptable_error=acceptable_error,
+        compare_baselines=compare_baselines,
+        compare_simultaneous=compare_simultaneous,
         full_timing=full_timing,
         full_timing_cycles=full_timing_cycles,
     )

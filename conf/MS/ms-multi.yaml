@@ -109,5 +109,8 @@ fw:
     experiment_context_node_1:
       loadvm_name: init_warmed
 
-
-
+# `./qflex compare -c conf/MS/ms-multi.yaml`: loopback -> single-node 2-NIC -> two-node chain of the U-IPC means.
+compare:
+  components:
+    experiment_context:
+      compare_baselines: [conf/MS/ms.yaml, conf/MS/ms-single-2nic.yaml]

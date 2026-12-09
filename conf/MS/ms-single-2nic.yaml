@@ -32,3 +32,9 @@ load:
   components:
     experiment_context:
       interaction_script: /home/dev/qflex/conf/MS/expects/load_savevm_loaded_single_2nic.exp
+
+# `./qflex compare -c conf/MS/ms-single-2nic.yaml`: the 2-NIC run against the loopback run.
+compare:
+  components:
+    experiment_context:
+      compare_baselines: [conf/MS/ms.yaml]

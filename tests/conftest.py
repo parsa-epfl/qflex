@@ -241,11 +241,12 @@ def mock_working_folder(tmp_path):
         open(f"{exp_folder}/scripts/run_flexus.sh", "w").close()
         open(f"{exp_folder}/partition.py", "w").close()
 
-        # Result / train phase preconditions.
-        for script in ("result.py", "collect.py", "training_model.py", "training_by_asid.py"):
+        # Result / train / compare / report-data-movement phase preconditions.
+        for script in ("result.py", "collect.py", "training_model.py", "training_by_asid.py", "compare.py", "result_new.py"):
             open(f"{exp_folder}/{script}", "w").close()
         open(f"{exp_folder}/timing.csv", "w").close()
         open(f"{exp_folder}/cfg/core_info.csv", "w").close()
+        open(f"{exp_folder}/netdev_before.txt", "w").close()
 
         # Two partitions × two snapshots so RunPartitionCommand and friends find work.
         for p in (0, 1):

@@ -21,7 +21,7 @@ class GenerateTestCommunication(SimulationCommand):
       * Load-phase / fw-qemu (no Flexus) → measures NO U-IPC; the timing sweep is untouched.
       * Arms the (otherwise-off) PDES data counters via QFLEX_MEASURE_DATA_MOVEMENT so multi-node
         runs report cross-node bytes/#chunks; single-node has no PDES wire (loopback only).
-    result_new reads the produced files (netdev_*.txt, interrupts_*.txt, [PDES-WIRE]) if present.
+    `report-data-movement` (result_new.py) reads the produced files (netdev_*.txt, interrupts_*.txt, [PDES-WIRE]).
     """
 
     def __init__(self, experiment_context: ExperimentContext, duration_seconds: int = 2):
