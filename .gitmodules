@@ -16,7 +16,8 @@
 	branch = develop
 [submodule "qemu-pdes"]
 	path = qemu-pdes
-	url = git@github.com:parsa-epfl/qemu-pdes.git
+	url = https://github.com/parsa-epfl/qemu-pdes.git
+	branch = main
 [submodule "bxdb"]
 	path = bxdb
 	url = https://github.com/parsa-epfl/bxdb.git
