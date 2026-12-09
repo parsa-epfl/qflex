@@ -283,15 +283,15 @@ $ xargs -a ./qflex.args -- ./qflex result
 ```
 
 `result` collects every measurement into `timing.csv` and computes the sampling error of each measured
-[core group](#core-groups); `--core-groups "0-7,8-15"` analyzes other core ranges instead.
+[core group](#core-groups) (the workload's `groups`).
 
-It first checks that the sample is complete, i.e. that it has as many sampling units as the `--sample-size` of
+It first checks that the sample is complete, i.e. that it has as many sampling units as the `sample_size` of
 functional warming: every checkpoint must have a result that reaches the end of the measurement. Otherwise it
 stops and lists the failed checkpoints with their partitions; check their `log` and `err` (see
 [Run Partitions](#6-run-partitions)). `--allow-incomplete` analyzes the results anyway, with a smaller sample.
 
 **Check.** The experiment folder has `timing.csv` and `NEXT_SAMPLE_SIZE`, the sample size that meets the error
-bound (`--error`, default 5% at `--confidence` 95%). The exit code tells whether this iteration is enough:
+bound (`acceptable_error`, default 5% at 95% confidence). The exit code tells whether this iteration is enough:
 
 - `0`: the bound is met, the experiment is **finished**;
 - `255`: the bound is not met yet, run the next iteration. This is not a failure.
@@ -299,10 +299,11 @@ bound (`--error`, default 5% at `--confidence` 95%). The exit code tells whether
 `result` does not modify `cfg/core_info.csv`; `train` does.
 
 !!! note "Other warming or measurement lengths"
-    By default, `result` analyzes the third 100 µs interval (`--index 2`), the measurement right after
-    `--warming-ratio 2`. With other lengths, point it at the measurement: e.g. after `--warming-ratio 4
-    --measurement-ratio 2`, use `result --unit-size 2 --index 2` (units of 200 µs: the warming is units 0–1), and
-    `train --interval-index 4 --cycle-range 400000-600000`.
+    `result` and `train` analyze the measurement window of the timing run: the `measurement_ratio` intervals of
+    `stat_interval_cycles` that follow the `warming_ratio` warming intervals (by default 1 interval after 2, i.e.
+    the third 100 µs interval). They read the same `warming_ratio` / `measurement_ratio` the run commands used,
+    from the YAML or the auto-generated flags, so a run with `--warming-ratio 4 --measurement-ratio 2` is analyzed
+    over its intervals 4–5 without further flags.
 
 ---
 

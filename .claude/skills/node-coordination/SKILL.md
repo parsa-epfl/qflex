@@ -63,7 +63,7 @@ The fanout side handles the sentinel directory lifecycle:
 
 ### Why the symmetric kill exists
 
-`parallel-qemu`'s PDES exit handling (`net/pdes-engine.c`) has a known bug: when one node's QEMU exits, peers don't follow — they spin in WWT sync waiting forever. Without the kill, `pytest` / `./qflex` would block until the outer 30-min `_exec_in_container` timeout. The symmetric kill is the *temporary workaround* until the engine is fixed; do **not** undo it, and do **not** paper over its symptoms in expect scripts. Scope: the `pkill -9 -f shm-send=/pdes_<peer>_to_<self>[…]` pattern includes the `part_<P>_idx_<I>_` suffix when set, so unrelated experiments and unrelated (partition, idx) leaves on the same host are NOT touched.
+The PDES exit handling (`qemu-pdes/net/pdes-engine.c`) has a known bug: when one node's QEMU exits, peers don't follow — they spin in WWT sync waiting forever. Without the kill, `pytest` / `./qflex` would block until the outer 30-min `_exec_in_container` timeout. The symmetric kill is the *temporary workaround* until the engine is fixed; do **not** undo it, and do **not** paper over its symptoms in expect scripts. Scope: the `pkill -9 -f shm-send=/pdes_<peer>_to_<self>[…]` pattern includes the `part_<P>_idx_<I>_` suffix when set, so unrelated experiments and unrelated (partition, idx) leaves on the same host are NOT touched.
 
 The `<basename>.killed_by_peer` file is the executor's contract that "this peer's exit code 137 was caused by us, not by the bash failing on its own merits."
 
@@ -78,7 +78,7 @@ Used by `boot_login_savevm.exp` (master / single-node) + `boot_login_wait.exp` (
 * Each non-master follower touches `<group_folder>/node<N>_at_login.flag` as soon as it sees `[Ll]ogin: ` on serial.
 * Master polls for the expected follower's flag (currently hard-coded `node1_at_login.flag` for the 2-node case) before sending `delvm` + `savevm` on its monitor.
 * Master sends `savevm`, then `expect "(qemu) "` — that prompt comes back AFTER master's local `save_snapshot()` returns (i.e. after master's `savevm log 7` print).
-* Follower's per-node savevm runs in parallel as part of the same PDES drain and finishes a beat later. Follower's expect tails its own `Boot.log` (which captures qemu's stdout via the bash `> Boot.log` redirect) for the literal substring `savevm log 7` — the last printf inside `save_snapshot()` in [parallel-qemu/migration/savevm.c](../../../parallel-qemu/migration/savevm.c). Seeing it in the file means the follower's local savevm finalised.
+* Follower's per-node savevm runs in parallel as part of the same PDES drain and finishes a beat later. Follower's expect tails its own `Boot.log` (which captures qemu's stdout via the bash `> Boot.log` redirect) for the literal substring `savevm log 7` — the last printf inside `save_snapshot()` in [fw-qemu/migration/savevm.c](../../../fw-qemu/migration/savevm.c). Seeing it in the file means the follower's local savevm finalised.
 * Follower writes `<group_folder>/node<N>_savevm_done.flag`.
 * Master polls for that flag with `BUDGET_CHECKPOINTING_S` budget; once it appears, master sends `quit` over its monitor.
 * Follower runs `quit_qemu` after writing its done flag.

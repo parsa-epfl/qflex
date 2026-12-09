@@ -26,7 +26,7 @@ This is much cheaper than the previous `docker run --rm` per command — you pay
 
 ## Default mounting folder
 
-Default to **`/mnt/sdc/data-caching-1c/`** — the user's usual scratch directory. That's what shows up in `tests/realrun/single.yaml` and is the path their existing experiment tree lives under.
+Use the mounting folder the YAMLs name as `working_folder` (`tests/realrun/base.yaml` for the real-run tests, `conf/<workload>/<WL>_base.yaml` for the experiments) — the experiment tree lives under it.
 
 Override per-session via the `--mounting-folder` flag on `start-docker` (NOT on `exec` — exec runs against a container that already has its mounts).
 
@@ -36,7 +36,7 @@ Always wrap real-run work in a "start → exec... → stop" session. If you want
 
 ```bash
 # Bring it up (once per session)
-./dep start-docker --mounting-folder /mnt/sdc/data-caching-1c/ --worm --background
+./dep start-docker --mounting-folder <mounting_folder> --worm --background
 
 # Run as many commands as needed
 ./dep exec --command "./qflex --help"
@@ -49,7 +49,7 @@ Always wrap real-run work in a "start → exec... → stop" session. If you want
 
 If a previous session crashed and left `qflex-dev` running, `./dep start-docker --background` will fail with "container name in use" — `./dep stop-docker` first to clear it (idempotent).
 
-`--worm` is the user's default. Pass `--debug` only when the user asks for it.
+Ask which image variant to use (`--worm`, `--debug`) — it must match the image that was built.
 
 ## Examples
 
@@ -87,12 +87,12 @@ If any of these fail, surface the failure to the user before going further.
 
 ## Output handling
 
-`./dep exec` runs `subprocess.run(shell=True)` with `to_stdio=True`, so output streams live to your Bash tool's stdout/stderr capture. For long-running commands (any QEMU boot is at least minutes), invoke via `Bash` with a generous `timeout` (e.g. `timeout=600000` for 10 minutes) and consider `run_in_background=true` for things like `make qemu-build` so you can poll while doing other work.
+`./dep exec` runs `subprocess.run(shell=True)` with `to_stdio=True`, so output streams live to your Bash tool's stdout/stderr capture. For long-running commands (any QEMU boot is at least minutes), invoke via `Bash` with a generous `timeout` (e.g. `timeout=600000` for 10 minutes) in the foreground; never a background capture under `/tmp` (boot disk).
 
 When output is large (full QEMU log, gdb backtraces), prefer redirecting inside the bash to a host-visible file — the mounting folder is bind-mounted, so paths under it are durable:
 
 ```bash
-./dep exec --command "./qflex boot -c tests/realrun/single.yaml > /mnt/sdc/data-caching-1c/boot.log 2>&1"
+./dep exec --command "./qflex boot -c tests/realrun/single.yaml > <mounting_folder>/boot.log 2>&1"
 ```
 
 Then `tail` the log from the host afterwards to summarize for the user.

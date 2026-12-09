@@ -28,14 +28,13 @@ The headline table:
 ```
 ║ Average U-IPC            ║ <mean> ║   ← user-mode IPC = -uarch-Commits:NonSpin:User / cycles
 ║ Coefficient of Variation ║ <cv>   ║
-║ Current Sample Size      ║ <n>    ║   ← snapshots that survived censoring (NOT always == sample_size)
-║ Required Sample Size     ║ <req>  ║   ← if > current, the CI isn't tight enough
+║ Valid snapshots          ║ <n>    ║   ← snapshots with a result (NOT always == sample_size)
+║ Required sample size     ║ <req>  ║   ← if > current, the CI isn't tight enough
 ```
-- **`Current Sample Size` < `sample_size`** means windows were dropped. `result.py` censors
-  zero/NaN U-IPC windows (`OMMIT_ZERO=True`) — every dropped one prints `Snapshot N: Invalid IPC
-  value 0.0 (NaN or zero)`. `result_new.py` keeps zeros (drops NaN only). **For cross-run
-  comparisons use `result_new.py`'s numbers**, and be aware the censored mean is inflated relative
-  to a keep-zeros mean.
+- **`Valid snapshots` < `sample_size`** means checkpoints have no (complete) result; `result`
+  lists them and stops unless `--allow-incomplete`. `result.py` does not censor zero-U-IPC windows
+  (a zero window counts as zero); `result_new.py` still prints a separate "drop zeros" table.
+  **For cross-run comparisons use `./qflex compare`**, which reads the same `timing.csv` files.
 - **U-IPC = `-uarch-Commits:NonSpin:User`** (user-mode, spin-filtered commits) over a fixed-cycle
   measurement window. Plain IPC = `-uarch-Commits` (incl. kernel+spin).
 - Quick mean of the per-snapshot prints:
@@ -46,7 +45,7 @@ The headline table:
 
 ## 2. Is a "zero" window a real stall, or a result-script artifact?
 
-A censored "Invalid IPC value 0.0" window does **NOT** mean the server did nothing. The window is
+A zero-U-IPC window does **NOT** mean the server did nothing. The window is
 `[index, index+measure_units)` of per-interval deltas; a snapshot can do all its work in the
 *warming* prefix and little in the *measurement* segment (the H2 effect), yielding ~0 there while
 the run committed hundreds of thousands of user instructions overall.
@@ -60,7 +59,7 @@ for c in 0000100000 0000200000 0000300000 0000400000 0000500000; do
   echo "cyc $c: $v"
 done
 ```
-Monotonically growing commits ⇒ the server was working; the "zero" is a window-placement/censoring
+Monotonically growing commits ⇒ the server was working; the "zero" is a window-placement
 artifact, not a stall. Flat/zero across all dumps ⇒ genuinely idle that snapshot.
 
 ## 3. The decisive memory-pressure / idle scan

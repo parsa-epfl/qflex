@@ -106,19 +106,19 @@ expect "(qemu) "         ; send "quit\r"
 - **The standard cross-node handshake is a sentinel file** in the shared parent of `EXP_FOLDER`: master writes `<dirname $EXP_FOLDER>/savevm_done.flag` after `savevm` returns; every non-master script polls for that file before quitting.
 - The same applies to other monitor-issued, drain-coordinated commands — anything that walks the PDES wire is master-only by convention.
 
-YAML wiring follows: each leaf points at the script that fits its role, not a single shared script. The canonical example is [tests/realrun/dc-multi-savevm-create.yaml](../../../tests/realrun/dc-multi-savevm-create.yaml):
+YAML wiring follows: each leaf points at the script that fits its role, not a single shared script. The canonical example is the `boot:` block of [conf/MS/ms-multi.yaml](../../../conf/MS/ms-multi.yaml) (master → `boot_savevm_booted_master.exp`, follower → `boot_savevm_booted_wait.exp`); the shape:
 
 ```yaml
 components:
   experiment_context_node_0:
-    interaction_script: /home/dev/qflex/sample_scripts/boot_create_and_savevm_master.exp
+    interaction_script: /home/dev/qflex/conf/MS/expects/boot_savevm_booted_master.exp
   experiment_context_node_1:
-    interaction_script: /home/dev/qflex/sample_scripts/boot_create_and_wait.exp
+    interaction_script: /home/dev/qflex/conf/MS/expects/boot_savevm_booted_wait.exp
 ```
 
 Defensive scripts should also assert their own `NODE_NUMBER` matches the role they expect (master script refuses to run on `node_number != 0`; non-master script refuses on `node_number == 0`) so a YAML mis-wiring fails loudly rather than silently producing a non-snapshotted run.
 
-The `dc-multi-savevm-verify.yaml` (load side) is fine with a single script for both leaves because `loadvm` happens via QEMU's `-loadvm` cmdline arg per node — there's no cross-node monitor command, no drain, just symmetric `ls` + `quit`.
+A load that only verifies the guest (no `savevm`) is fine with a single script for both leaves because `loadvm` happens via QEMU's `-loadvm` cmdline arg per node — there's no cross-node monitor command, no drain, just symmetric `ls` + `quit`.
 
 ## Path B — tmux interactive windows
 

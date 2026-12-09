@@ -9,12 +9,11 @@ Every pipeline command class in [commands/](../../../commands/) takes an `Experi
 
 ## Core data model: `ExperimentContext`
 
-[commands/config.py:103](../../../commands/config.py#L103) — Pydantic model that every command consumes. Composed of:
+[commands/config.py](../../../commands/config.py) — Pydantic model that every command consumes. Composed of:
 
-- `simulation_context: SimulationContext` — core counts, cache geometry, memory controllers, NIC string, quantum size.
-- `host: Host | SMTHost` — selected by `host_name` from [commands/host/](../../../commands/host/) (`zen3`, `saphire`); controls core-affinity sequence in `core_info.csv`.
-- `workload: Workload` — from [commands/workload/](../../../commands/workload/); has `IPC_info` (primary/secondary/phantom IPC, machine freq) and `core_range` (consolidation layout).
-- Multi-node fields: `node_number`, parallel lists `neighbor_node_list`/`latencies_ns_list`/`syncs_list`/`pdes_net_devs`, `partition_number`, `idx`.
+- `simulation_context: SimulationContext` — core counts, cache geometry, memory controllers, NIC string, quantum size, `machine_freq_ghz` and the `Machine` µarch knobs ([commands/machine.py](../../../commands/machine.py)).
+- `workload: Workload` — from [commands/workload/](../../../commands/workload/); name, `population` and the `groups` (`CoreGroup`: name, core range, IPC) that partition the vCPUs; the `phantom` group is the client's vCPUs.
+- Multi-node fields: `node_number`, `nics: list[NicLink]` ([commands/nic.py](../../../commands/nic.py); the legacy lists `neighbor_node_list`/`latencies_ns_list`/`syncs_list`/`pdes_net_devs` are mirrored from it), `partition_number`, `idx`.
 - Filesystem fields: `image_folder`, `image_name`, `mounting_folder`, `loadvm_name`, `experiment_name`, `keep_experiment_unique`, `seed_image_name`.
 
 The factory `create_experiment_context` ([commands/config.py:467](../../../commands/config.py#L467)) is the **single source of truth** for both CLI and YAML — see the qflex-cli and qflex-dependency-injection skills.
@@ -72,10 +71,10 @@ Every concrete command class (`Boot`, `Load`, `InitWarm`, `FunctionalWarming`, `
 ├── bin/
 ├── cfg/         ← Flexus configs (timing.cfg, flexus_configuration.json), core_info.csv
 ├── flags/
-├── lib/         ← libknottykraken.so, libsemikraken.so, WormCacheQFlex/ (copied)
+├── lib/         ← libknottykraken.so, libsemikraken.so, WormCache/ (copied)
 ├── run/         ← qemu binaries symlinked here, plus partition_<N>/ subdirs
-│   ├── qemu-system-aarch64           (← parallel-qemu-saved/build/, the FW binary)
-│   ├── vanilla-qemu-system-aarch64   (← qemu-saved/build/, the timing binary)
+│   ├── qemu-system-aarch64           (← fw-qemu-saved/build/, the FW binary)
+│   ├── vanilla-qemu-system-aarch64   (← timing-qemu-saved/build/, the timing binary)
 │   ├── QEMU_EFI.fd, efi-virtio.rom, efi-e1000.rom, qemu-img, debug.cfg
 │   └── <image_name>                  (symlink to <image_folder>/<image_name>)
 ├── scripts/     ← run_flexus.sh and friends, generated from Jinja templates
@@ -103,13 +102,19 @@ The Pipeline table in [CLAUDE.md](../../../CLAUDE.md) maps subcommands to phases
 | `boot` | `Boot` | [boot.py](../../../commands/boot.py) | Boot QEMU for emulation/install; `--vanilla` toggles which binary |
 | `load` | `Load` | [load.py](../../../commands/load.py) | Boot from a saved snapshot for FW prep |
 | `initialize` | `InitWarm` | [init_warm.py](../../../commands/init_warm.py) | Long-term µarch warm-up; emits Flexus configs |
-| `fw` | `FunctionalWarming` | [functional_warming.py](../../../commands/functional_warming.py) | Run workload with WormCacheQFlex; one checkpoint per sampling unit. `--sample-size N` |
-| `partition` / `partition-cleanup` / `unpartition` | `PartitionCommand` / `CleanPartitionCommand` / `UnPartitionCommand` | [partition.py](../../../commands/partition.py) | Split FW checkpoints into partitions for parallel timing runs. `--partition-count N` |
-| `run-partition` / `run-single-partition` / `run-idx` | `RunPartitionCommand` / `RunSinglePartitionCommand` / `RunIdxCommand` | [run_partition.py](../../../commands/run_partition.py), [run_single_partition.py](../../../commands/run_single_partition.py), [run_idx.py](../../../commands/run_idx.py) | Timing simulation. `--warming-ratio` / `--measurement-ratio` per sampling unit |
-| `result` | `RunResultCommand` | [result.py](../../../commands/result.py) | Aggregate per-partition output into `core_info.csv` |
-| `multi` | `Multi` | [multinode.py](../../../commands/multinode.py) | Wraps `gdb --args ./qemu-system-aarch64 ...`; placeholder/scratch |
+| `fw` | `FunctionalWarming` | [functional_warming.py](../../../commands/functional_warming.py) | Run workload with WormCache; one checkpoint per sampling unit (`sample_size`) |
+| `partition` / `partition-cleanup` / `unpartition` | `PartitionCommand` / `CleanPartitionCommand` / `UnPartitionCommand` | [partition.py](../../../commands/partition.py) | Split FW checkpoints into `partition_count` partitions for parallel timing runs |
+| `run-partition` / `run-single-partition` / `run-idx` | `RunPartitionCommand` / `RunSinglePartitionCommand` / `RunIdxCommand` | [run_partition.py](../../../commands/run_partition.py), [run_single_partition.py](../../../commands/run_single_partition.py), [run_idx.py](../../../commands/run_idx.py) | Timing simulation; `warming_ratio` / `measurement_ratio` per sampling unit |
+| `full-timing` | `FullTimingCommand` | [full_timing.py](../../../commands/full_timing.py) | One continuous detailed run from `init_warmed` |
+| `result` / `train` | `RunResultCommand` / `TrainCommand` | [result.py](../../../commands/result.py) | `result`: collect `timing.csv`, report U-IPC, write `NEXT_SAMPLE_SIZE`; `train`: fit the IPC model into `cfg/core_info.csv` |
+| `compare` | `CompareCommand` | [compare.py](../../../commands/compare.py) | Compare this experiment's U-IPC against `compare_baselines` (pair / chain) via the root `compare.py` |
+| `generate-test-communication` / `report-data-movement` | `GenerateTestCommunication` / `ReportDataMovementCommand` | [generate_test_communication.py](../../../commands/generate_test_communication.py), [report_data_movement.py](../../../commands/report_data_movement.py) | Capture guest network / interrupt / PDES wire counters on `loaded`; print the report via the root `result_new.py` |
+| `simulate` / `statistical-sample` | `SimulateCommand` / `StatisticalSampleCommand` | [simulate.py](../../../commands/simulate.py), [statistical_sample.py](../../../commands/statistical_sample.py) | Chain phases `start_point` → `end_point`; iterate fw → … → result until the error bound is met |
+| `get-experiment-folder` / `duplicate-experiment` / `remove-experiment` | — / `DuplicateExperiment` / `RemoveExperiment` | `qflex`, [duplicate_experiment.py](../../../commands/duplicate_experiment.py), [remove_experiment.py](../../../commands/remove_experiment.py) | Pure-filesystem helpers on an experiment's folders |
+| `image list` / `image pull` | — | [prebuilt.py](../../../commands/prebuilt.py) | Prebuilt workload disks |
+| `multi` | `Multi` | [multinode.py](../../../commands/multinode.py) | Wraps `gdb --args ./qemu-system-aarch64 ...`; one-off debugging |
 
-Other files in the folder: [config.py](../../../commands/config.py) (the central data model — see top of this skill), [executer.py](../../../commands/executer.py) (Executor hierarchy), [docker.py](../../../commands/docker.py) (used by the `./dep` host CLI), [qemu.py](../../../commands/qemu.py), [measure.py](../../../commands/measure.py), [utils.py](../../../commands/utils.py), [version.py](../../../commands/version.py).
+Other files in the folder: [config.py](../../../commands/config.py) (the central data model — see top of this skill), [executer.py](../../../commands/executer.py) (Executor hierarchy), [docker.py](../../../commands/docker.py) (used by the `./dep` host CLI), [qemu.py](../../../commands/qemu.py), [nic.py](../../../commands/nic.py), [machine.py](../../../commands/machine.py), [utils.py](../../../commands/utils.py), [version.py](../../../commands/version.py).
 
 ## Multi-node specifics
 
@@ -166,9 +171,9 @@ If the new phase orchestrates multiple sub-steps, use `SequentialGroupExecutor` 
 ## Key files
 
 - [commands/config.py](../../../commands/config.py) — `ExperimentContext`, `SimulationContext`, `create_experiment_context`, `set_up_folders`, `setup_nic_args`, `get_ipns_per_core`.
-- [commands/executer.py](../../../commands/executer.py) — `Executor` ABC, `SimpleCMDExecutor`, `SequentialGroupExecutor`, `ParallelExecutor`, `QFLEX_DRY_RUN` env var.
+- [commands/executer.py](../../../commands/executer.py) — `Executor` ABC, `SimpleCMDExecutor`, `SequentialGroupExecutor`, `QFLEX_DRY_RUN` env var.
 - [commands/jinja_loaders/](../../../commands/jinja_loaders/) — Jinja template populators.
 - [templates/](../../../templates/) — `.j2` source files for Flexus/QEMU config.
-- [commands/host/](../../../commands/host/), [commands/workload/](../../../commands/workload/) — fixed registries for host topologies and workload IPC profiles.
-- [partition.py](../../../partition.py), [result.py](../../../result.py) — root-level scripts that get copied into each experiment folder and invoked from there (not from the repo root).
+- [commands/machine.py](../../../commands/machine.py), [commands/workload/](../../../commands/workload/), [commands/nic.py](../../../commands/nic.py) — the `Machine`, `Workload` / `CoreGroup` and `NicLink` models.
+- [partition.py](../../../partition.py), [result.py](../../../result.py), [collect.py](../../../collect.py), [compare.py](../../../compare.py), [result_new.py](../../../result_new.py), `training_*.py` — root-level scripts that get copied into each experiment folder and invoked from there (not from the repo root).
 - [clean_up.sh](../../../clean_up.sh) — `/dev/shm/pdes*` cleanup + qemu process kill, for after a crashed multi-node run.

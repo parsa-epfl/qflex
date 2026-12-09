@@ -23,6 +23,7 @@ class CompareCommand(Executor):
     `result`; every experiment must have run `result`. An inadequate estimate (half-width above acceptable_error) is
     reported, not treated as a failed phase.
     """
+    NEEDS_PDES_PEER_KILL = False   # no qemu runs here
 
     def __init__(self, experiment_context: ExperimentContext, baselines: list[ExperimentContext], simultaneous: bool = False):
         self.experiment_context = experiment_context

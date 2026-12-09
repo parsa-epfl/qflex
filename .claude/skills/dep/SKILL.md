@@ -13,7 +13,7 @@ description: Use when working with the host-side `./dep` Typer CLI — the launc
 to `DockerBuild` / `DockerStarter` in [commands/docker.py](../../../commands/docker.py)
 — never issue raw `docker buildx build` (or `docker run`) from the assistant.
 Same goes for anything the [Makefile](../../../Makefile) already wraps
-(`make test-real-one`, `make qemu-build`, etc.) — extend the target instead of
+(`make test-real-one`, `make timing-qemu-build`, etc.) — extend the target instead of
 hand-rolling the equivalent shell. The `--no-cache` flag below was added this
 way after the assistant initially reached for raw `docker buildx build
 --no-cache`.
@@ -29,7 +29,7 @@ way after the assistant initially reached for raw `docker buildx build
 
 | Subcommand | What it does | Notes |
 |---|---|---|
-| `build-docker` | `docker buildx` for the dev image (`Dockerfile` → deps + perf/Rust/inferno; `Dockerfile.qemu.{release,debug}` → qemu + parallel-qemu + flexus build; optionally `Dockerfile.WormCacheQFlex`). Tags `ghcr.io/parsa-epfl/qflex:<variant>-<version>`. `--push` pushes to GHCR (auth required). `--no-cache` does a from-scratch rebuild — threads `--no-cache` into every `docker buildx build` step. | Implemented by `DockerBuild` in [commands/docker.py](../../../commands/docker.py). |
+| `build-docker` | `docker buildx` for the dev image (`Dockerfile` → deps + perf/Rust/inferno; `Dockerfile.qemu.{release,debug}` → timing-qemu + fw-qemu + flexus build; optionally `Dockerfile.WormCache`). Tags `ghcr.io/parsa-epfl/qflex:<variant>-<version>`. `--push` pushes to GHCR (auth required). `--no-cache` does a from-scratch rebuild — threads `--no-cache` into every `docker buildx build` step. | Implemented by `DockerBuild` in [commands/docker.py](../../../commands/docker.py). |
 | `start-docker` (default) | `docker run -it --entrypoint /bin/bash <image>` with all the QFlex mounts. Drops the user into an interactive bash inside the container. | Implemented by `DockerStarter` ([commands/docker.py](../../../commands/docker.py)). `--mounting-folder` is required — that path is mounted into the container at the same absolute path. |
 | `start-docker --background` | `docker run -d --name qflex-dev --entrypoint /bin/bash <image> -c "tail -f /dev/null"`. Same mounts as the interactive variant, but detached + named + kept alive. Subsequent `./dep exec` calls land inside this container. | The `tail -f /dev/null` keep-alive is the standard "do nothing forever" idiom. The container stays up until `./dep stop-docker`. |
 | `exec` | `docker exec -w /home/dev/qflex <name> /bin/bash -c "<command>"` against the running container. Fast — no per-call container start. **Requires** `start-docker --background` to have been run first. | New `DockerExec` class in [commands/docker.py](../../../commands/docker.py); uses `shlex.quote` so internal quotes / spaces in the command Just Work. |
@@ -38,7 +38,7 @@ way after the assistant initially reached for raw `docker buildx build
 The user's typical interactive workflow:
 
 ```sh
-python3 dep start-docker --worm --debug --mounting-folder /mnt/sdc/data-caching-1c/
+python3 dep start-docker --worm --debug --mounting-folder <mounting_folder>
 # then inside the container:
 ./qflex boot -c tests/realrun/single.yaml
 ```
@@ -46,7 +46,7 @@ python3 dep start-docker --worm --debug --mounting-folder /mnt/sdc/data-caching-
 The non-interactive (test / agent) workflow:
 
 ```sh
-./dep start-docker --mounting-folder /mnt/sdc/data-caching-1c/ --worm --background
+./dep start-docker --mounting-folder <mounting_folder> --worm --background
 ./dep exec --command "./qflex --help"
 ./dep exec --command "./qflex boot -c tests/realrun/single.yaml"
 ./dep exec --command "make test"
@@ -74,12 +74,13 @@ host cwd                          →  /home/dev/qflex/...
   typer_inputs/                     /home/dev/qflex/typer_inputs
   commands/                         /home/dev/qflex/commands
   flexus/                           /home/dev/qflex/flexus
-  parallel-qemu/                    /home/dev/qflex/parallel-qemu
-  qemu/                             /home/dev/qflex/qemu
-  WormCacheQFlex/                   /home/dev/qflex/WormCacheQFlex
+  fw-qemu/                          /home/dev/qflex/fw-qemu
+  timing-qemu/                      /home/dev/qflex/timing-qemu
+  qemu-pdes/                        /home/dev/qflex/qemu-pdes
+  WormCache/                        /home/dev/qflex/WormCache
   conf/                             /home/dev/qflex/conf
-  Makefile, partition.py, result.py, clean_up.sh, qflex (each individually mounted)
-  multi-node-web-search/, multi-node-web-search_virtio/, experiments/, micro_scripts/ (when present)
+  Makefile, partition.py, result.py, collect.py, compare.py, result_new.py, clean_up.sh, qflex (each individually mounted)
+  legacy *.args folders (multi-node-experiments/ etc.), experiments/, micro_scripts/ (when present)
 
 host mounting_folder              →  same absolute path inside the container
                                      (NOT remapped — paths in YAML / CLI Just Work either way)
@@ -101,8 +102,8 @@ Plus these process-level flags (mostly for multi-node QEMU + gdb):
 Three sequential `docker buildx build` invocations (see `DockerBuild.cmd` in [commands/docker.py](../../../commands/docker.py)):
 
 1. **`Dockerfile` → `qflex-dependencies`**: Ubuntu 22.04 base, gcc-13 toolchain, all libqemu/libflexus build deps (`libcapstone-dev`, `libslirp-dev`, `libpixman-1-dev`, `libglib2.0-dev`, `meson`, `ninja-build`, `cmake`), `iputils-ping`, perf packages (`linux-tools-common` + `linux-tools-generic` + a `/usr/local/bin/perf` shim because `linux-tools-$(uname -r)` is host-kernel-pinned), Python toolchain + `conan` via pip, the Rust toolchain via `rustup`, and `cargo install inferno` for collapsing perf samples + rendering flame graphs.
-2. **`Dockerfile.qemu.{debug,release}` → `qflex-{debug,release}:<ver>`**: Builds qemu (timing fork: `--enable-libqflex --enable-snapvm-external --enable-slirp --enable-capstone`), parallel-qemu (FW fork: `--enable-capstone` only), and **flexus** (conan + cmake + ninja → `kraken_out/lib{knotty,semi}kraken.so`). Debug variant uses `COPY` to bake source into the image; release variant uses BuildKit `--mount=type=bind,source=...,rw` so the source isn't baked but the build outputs (`qemu-saved/`, `parallel-qemu-saved/`, `kraken_out/`) end up in the image layer.
-3. **`Dockerfile.WormCacheQFlex` → `qflex-worm-{debug,release}:<ver>`** (only with `--worm`): Slim layer on top — Rust + cargo + inferno are inherited from the base, this file just copies in `WormCacheQFlex/`, `qflex/`, `commands/`, `micro_scripts/` and sets up the legacy `/qflex/{qemu-saved,p-qemu-saved}` symlinks.
+2. **`Dockerfile.qemu.{debug,release}` → `qflex-{debug,release}:<ver>`**: Builds timing-qemu (`--enable-libqflex --enable-snapvm-external --enable-slirp --enable-capstone`), fw-qemu (`--enable-capstone` only), and **flexus** (`make kraken` → `kraken_out/`). Debug variant uses `COPY` to bake source into the image; release variant uses BuildKit `--mount=type=bind,source=...,rw` so the source isn't baked but the build outputs (`timing-qemu-saved/`, `fw-qemu-saved/`, `kraken_out/`) end up in the image layer.
+3. **`Dockerfile.WormCache` → `qflex-worm-{debug,release}:<ver>`** (only with `--worm`): Slim layer on top — Rust + cargo + inferno are inherited from the base, this file adds the `WormCache/` plugin build.
 
 The PPA line in the base Dockerfile (`add-apt-repository ppa:ubuntu-toolchain-r/test`) for gcc-13 is the most fragile part of the build — it 504s when launchpad is flaky.
 
@@ -112,7 +113,7 @@ The PPA line in the base Dockerfile (`add-apt-repository ppa:ubuntu-toolchain-r/
 
 ## When to use which subcommand
 
-- **`start-docker`** (no `--background`) when the user wants an interactive shell to poke around, run builds (`make flexus-build`, `make qemu-build`), or chain qflex commands by hand.
+- **`start-docker`** (no `--background`) when the user wants an interactive shell to poke around, run builds (`make flexus-build`, `make timing-qemu-build`), or chain qflex commands by hand.
 - **`start-docker --background`** to bring up a long-running container that the assistant / CI / tests will exec into. The container persists until `stop-docker`.
 - **`exec`** when running a single qflex command against the long-running container. Cheap (no per-call container start) — re-invoke as many times as you like.
 - **`stop-docker`** to clean up the long-running container at the end of a session (or as a fixture teardown).
@@ -146,4 +147,4 @@ For **actually running qflex commands inside the dev container from this assista
 - [commands/docker.py](../../../commands/docker.py) — `DockerStarter`, `DockerBuild`. The `command=` constructor arg is what powers `./dep exec`.
 - [commands/utils.py](../../../commands/utils.py) — `get_docker_image_name(debug, worm)`.
 - [commands/version.py](../../../commands/version.py) + [VERSION](../../../VERSION) — image tag suffix.
-- [Dockerfile](../../../Dockerfile), [Dockerfile.qemu.release](../../../Dockerfile.qemu.release), [Dockerfile.qemu.debug](../../../Dockerfile.qemu.debug), [Dockerfile.WormCacheQFlex](../../../Dockerfile.WormCacheQFlex) — build inputs.
+- [Dockerfile](../../../Dockerfile), [Dockerfile.qemu.release](../../../Dockerfile.qemu.release), [Dockerfile.qemu.debug](../../../Dockerfile.qemu.debug), [Dockerfile.WormCache](../../../Dockerfile.WormCache) — build inputs.

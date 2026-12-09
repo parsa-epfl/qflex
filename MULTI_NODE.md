@@ -10,8 +10,8 @@ Multi-node QFlex = **N independent QEMU processes**, one per simulated machine, 
 
 - **Node 0 is the master.** `is_master_node()` ⇔ `node_number == 0`. Single-node uses `node_number == -1`.
 - **Master must boot first.** It clears stale `/dev/shm/pdes*` files at startup; non-master nodes do not. If a non-master starts first, you silently reuse a previous run's state. This is now enforced in Python via per-leaf sentinel files plus the `wait_for_nodes: list[int]` field — see [Python-side dispatch](#python-side-dispatch-sub_experiments--mpprocess) below.
-- The same `net/pdes-*.c` source files exist in **both** [parallel-qemu/](parallel-qemu/) and [qemu/](qemu/). Multi-node works in both functional warming (parallel-qemu) and timing simulation (qemu); only one fork is in play at a time, depending on phase.
-- Each node also gets its own copy of the qcow2 disk image, suffixed `-node<N>` ([commands/config.py:185](commands/config.py#L185) `copy_image_for_node`).
+- The PDES sources live once in [qemu-pdes/](qemu-pdes/) (`net/pdes-*.c`, `include/net/pdes-*.h`) and are compiled into **both** [fw-qemu/](fw-qemu/) and [timing-qemu/](timing-qemu/). Multi-node works in both functional warming (fw-qemu) and timing simulation (timing-qemu); only one fork is in play at a time, depending on phase.
+- Each node also gets its own copy of the qcow2 disk image, suffixed `-node<N>` (`copy_image_for_node` in [commands/config.py](commands/config.py)).
 
 ## Phase coverage
 
@@ -19,23 +19,24 @@ Multi-node is on for the entire execution of every phase that runs guests. In pr
 
 ## Per-node config
 
-`ExperimentContext` ([commands/config.py:121-135](commands/config.py#L121)) holds the multi-node config as **four parallel lists, all the same length**, ordered consistently:
+`ExperimentContext` ([commands/config.py](commands/config.py)) holds the multi-node config as `node_number` plus a list of PDES NICs, `nics` (`NicLink` in [commands/nic.py](commands/nic.py)). NIC `i` of this node is wired to NIC `peer_nic` of node `peer_node`:
 
 | Field | Type | Meaning |
 |---|---|---|
 | `node_number` | `int` | This node's id. `0` = master, `-1` = single-node. |
-| `neighbor_node_list` | `list[int]` | The `node_number`s this node has a link to. |
-| `latencies_ns_list` | `list[int]` | One-way wire latency to each neighbour, ns. |
-| `syncs_list` | `list[str]` | `'true'` / `'false'` strings (NOT bools). Whether to require WWT sync messages on this link. |
-| `pdes_net_devs` | `list[str]` | Guest-facing NIC model per link: `'e1000'` or `'virtio-net-pci'`. |
+| `nics[i].peer_node` | `int` | `node_number` of the machine NIC `i` is wired to (this node's own number for a self-link). |
+| `nics[i].peer_nic` | `int` | Index of the NIC on `peer_node` that NIC `i` is wired to (0 unless the peer has several NICs). |
+| `nics[i].dev` | `'e1000'` / `'virtio-net-pci'` | Guest-facing NIC model. |
+| `nics[i].latency_ns` | `int` | One-way wire latency in ns; also the MNQ on this link. |
+| `nics[i].sync` | `bool` | Whether to require WWT sync messages on this link. |
 
-Length-asserts and a "must set `node_number` if any list is non-empty" assert live in `create_experiment_context` ([commands/config.py:519-527](commands/config.py#L519)).
+YAML: `nics: [{peer_node: 1, peer_nic: 0, dev: virtio-net-pci, latency_ns: 100000, sync: true}]`; CLI: `--nics 1:0:virtio-net-pci:100000:true` (repeatable). The factory mirrors `nics` into the deprecated parallel lists `neighbor_node_list` / `latencies_ns_list` / `syncs_list` (`'true'` / `'false'` strings) / `pdes_net_devs`, still accepted as an alternative spelling (never both), and asserts that `node_number` is set when any link exists.
 
-`syncs_list` controls **WWT message-level sync** on a link, not sampling-unit alignment — see [Sampling-unit alignment](#sampling-unit-alignment) below.
+`sync` controls **WWT message-level sync** on a link, not sampling-unit alignment — see [Sampling-unit alignment](#sampling-unit-alignment) below.
 
 ## Shared-memory naming
 
-Per neighbour, two unidirectional rings (send + receive). Names come from `get_shm_names()` and `setup_nic_args()` ([commands/config.py:155-163, 351-396](commands/config.py#L155)):
+Per link, two unidirectional rings (send + receive). Names come from `get_shm_names()` and `setup_nic_args()` in [commands/config.py](commands/config.py):
 
 ```
 pdes_<from>_to_<to>[partition_<P>][idx_<I>_]
@@ -45,7 +46,7 @@ The `partition_<P>` and `idx_<I>` suffixes appear when running parallelised part
 
 ## Wire format
 
-[parallel-qemu/include/net/pdes-communicator.h](parallel-qemu/include/net/pdes-communicator.h):
+[qemu-pdes/include/net/pdes-communicator.h](qemu-pdes/include/net/pdes-communicator.h):
 
 ```c
 #define MAX_MSG_SIZE 2048
@@ -72,13 +73,13 @@ Ring depth = 8192 entries, max payload = 2048 bytes. `ts_ns` is in **virtual tim
 
 Two layers, both singletons per QEMU process:
 
-- **`PDESEngine`** ([parallel-qemu/include/net/pdes-engine.h](parallel-qemu/include/net/pdes-engine.h), [parallel-qemu/net/pdes-engine.c](parallel-qemu/net/pdes-engine.c)) — owns the comm rings, virtual-time bookkeeping, drain-on-savevm, and a 5 µs `QEMU_CLOCK_HOST` poll timer that pulls messages off the recv ring.
-- **`PDESWWT`** ([parallel-qemu/net/pdes-wwt.c](parallel-qemu/net/pdes-wwt.c)) — wraps the engine and adds Wisconsin Wind Tunnel quantum sync.
+- **`PDESEngine`** ([qemu-pdes/include/net/pdes-engine.h](qemu-pdes/include/net/pdes-engine.h), [qemu-pdes/net/pdes-engine.c](qemu-pdes/net/pdes-engine.c)) — owns the comm rings, virtual-time bookkeeping, drain-on-savevm, and a 5 µs `QEMU_CLOCK_HOST` poll timer that pulls messages off the recv ring.
+- **`PDESWWT`** ([qemu-pdes/net/pdes-wwt.c](qemu-pdes/net/pdes-wwt.c)) — wraps the engine and adds Wisconsin Wind Tunnel quantum sync.
 
 WWT in one paragraph: the simulator advances virtual time in **quanta**. The MNQ (multi-node quantum) on a link is the link's wire latency: `wwt->quantum_ns = latencyns` (qemu-pdes/net/pdes-wwt.c). Within a quantum, a node may freely send packets timestamped within that window; at each quantum boundary, neighbours exchange `MSG_TYPE_SYNC` messages so no node runs ahead and produces a packet that should already have been delivered to a neighbour. `current_quantum_round` and the `sync_counts` hash table track the protocol. `quantum_size` (the YAML/CLI knob) is the **PWQ** (intra-machine) quantum, surfaced to QEMU by `quantum_args()` in [commands/qemu.py](commands/qemu.py):
 
-- **boot/load/FW (parallel-qemu)**: `-icount shift=0,align=off,sleep=off,q=<quantum_size>,check_period=<quantum_size × check_period_quantum_coeff>` (or `-quantum size=...` when `is_parallel`)
-- **Timing (qemu)**: bare `-icount shift=0,align=off,sleep=off` — no quantum/check_period; virtual time comes from the Flexus tick, and the MNQ is `latencyns` as above. `quantum_size` never reaches the timing phase.
+- **boot/load/FW (fw-qemu)**: `-icount shift=0,align=off,sleep=off,q=<quantum_size>,check_period=<quantum_size × check_period_quantum_coeff>` (or `-quantum size=...` when `is_parallel`)
+- **Timing (timing-qemu)**: bare `-icount shift=0,align=off,sleep=off` — no quantum/check_period; virtual time comes from the Flexus tick, and the MNQ is `latencyns` as above. `quantum_size` never reaches the timing phase.
 
 `latencyns` (per-link) adds wire latency to outgoing message timestamps. `first_sync_virtual_time` is computed once at engine create time to reconcile checkpoints that have different virtual-time origins (e.g. when each node was independently checkpointed during FW and resumed for timing).
 
@@ -88,19 +89,19 @@ PDES asks "what time is it?" at every send/recv. The answer comes from a **diffe
 
 | Phase | Binary | Virtual-time source | Mechanism |
 |---|---|---|---|
-| 1–3 (emulation, FW, sample selection) | [parallel-qemu](parallel-qemu/) | `-icount shift=…,q=…` | QEMU's instruction count translated to ns by the icount machinery. |
-| 4 (timing) | [qemu](qemu/) + [middleware](qemu/middleware/) + [flexus](flexus/) | **Flexus cycle count** via the middleware `tick` | `flexus->tick()` callback updates QEMU's notion of virtual time on every cycle; PDES reads that. |
+| 1–3 (emulation, FW, sample selection) | [fw-qemu](fw-qemu/) | `-icount shift=…,q=…` | QEMU's instruction count translated to ns by the icount machinery. |
+| 4 (timing) | [timing-qemu](timing-qemu/) + [middleware](timing-qemu/middleware/) + [flexus](flexus/) | **Flexus cycle count** via the middleware `tick` | `flexus->tick()` callback updates QEMU's notion of virtual time on every cycle; PDES reads that. |
 
 This is the single most important thing to know about multi-node QFlex: **in the timing phase, Flexus is the clock**. Any change to how Flexus drives `tick` (see Flexus's `features/multi-node` branch — recent work on tick-based cycle counting) is by definition a multi-node change.
 
 ## Pause is bidirectional
 
-When WWT decides this node has run past a sync boundary, the middleware can pause **both** QEMU's main loop **and** Flexus. That's why `pause`, `resume`, and `is_paused` are part of `FLEXUS_API_t` ([qemu/middleware/libqflex/libqflex-legacy-api.h](qemu/middleware/libqflex/libqflex-legacy-api.h)):
+When WWT decides this node has run past a sync boundary, the middleware can pause **both** QEMU's main loop **and** Flexus. That's why `pause`, `resume`, and `is_paused` are part of `FLEXUS_API_t` ([timing-qemu/middleware/libqflex/libqflex-legacy-api.h](timing-qemu/middleware/libqflex/libqflex-legacy-api.h)):
 
 - Without Flexus honouring pause, the timing model would race ahead while the engine waits for a neighbour, and virtual time would be wrong by the time the neighbour caught up.
-- Likewise, the middleware exposes `PauseStatusCallBack` to the engine ([parallel-qemu/include/net/pdes-engine.h:33](parallel-qemu/include/net/pdes-engine.h#L33), `is_waiting_for_quanta`) so PDES knows when a peer (and thereby this node's tick path) is currently blocked.
+- Likewise, the middleware exposes `PauseStatusCallBack` to the engine ([qemu-pdes/include/net/pdes-engine.h](qemu-pdes/include/net/pdes-engine.h), `is_waiting_for_quanta`) so PDES knows when a peer (and thereby this node's tick path) is currently blocked.
 
-This was the core of the recent work on the `feature/multi-node` branch in both [qemu/](qemu/) and [qemu/middleware/](qemu/middleware/).
+The QEMU side of this lives in [timing-qemu/](timing-qemu/) and [timing-qemu/middleware/](timing-qemu/middleware/).
 
 ## Send / receive flow
 
@@ -108,9 +109,9 @@ Guest TX (this node sends a packet to a neighbour):
 
 ```
 guest NIC driver
-  → pdes_net_receive   (parallel-qemu/net/pdes-netdev.c:21)
-  → wwt_send           (parallel-qemu/net/pdes-wwt.c:143)
-  → pdes_comm_send     (parallel-qemu/net/pdes-communicator.c)
+  → pdes_net_receive   (qemu-pdes/net/pdes-netdev.c)
+  → wwt_send           (qemu-pdes/net/pdes-wwt.c)
+  → pdes_comm_send     (qemu-pdes/net/pdes-communicator.c)
   → /dev/shm/pdes_<self>_to_<neighbour>
 ```
 
@@ -119,8 +120,8 @@ Guest RX (a neighbour's packet arrives):
 ```
 PDESEngine 5 µs poll timer
   → pdes_comm_recv     (drains shm recv ring)
-  → wwt_recivied_callback   (parallel-qemu/net/pdes-wwt.c:156)
-  → pdes_recv_callback (parallel-qemu/net/pdes-netdev.c:29)
+  → wwt_recivied_callback   (qemu-pdes/net/pdes-wwt.c)
+  → pdes_recv_callback (qemu-pdes/net/pdes-netdev.c)
   → qemu_send_packet
   → guest NIC
 ```
@@ -129,10 +130,10 @@ Same code path, same source files, in both QEMU forks.
 
 ## Distributed snapshot
 
-[parallel-qemu/net/pdes-checkpoint.c](parallel-qemu/net/pdes-checkpoint.c) and [parallel-qemu/include/net/pdes-checkpoint.h](parallel-qemu/include/net/pdes-checkpoint.h):
+[qemu-pdes/net/pdes-checkpoint.c](qemu-pdes/net/pdes-checkpoint.c) and [qemu-pdes/include/net/pdes-checkpoint.h](qemu-pdes/include/net/pdes-checkpoint.h):
 
 - Every send schedules a delivery via `pdes_inflight_add`; every successful deliver removes it.
-- On `savevm`, the engine drains across all nodes (`DRAIN_START` / `DRAIN_END` messages), serialises the in-flight array to JSON, and persists the per-node CPU+memory state separately via [qemu/middleware/snapvm-external/](qemu/middleware/snapvm-external/).
+- On `savevm`, the engine drains across all nodes (`DRAIN_START` / `DRAIN_END` messages), serialises the in-flight array to JSON, and persists the per-node CPU+memory state separately via [timing-qemu/middleware/snapvm-external/](timing-qemu/middleware/snapvm-external/).
 - On `loadvm`, `pdes_inflight_restore_and_schedule` reschedules the previously in-flight messages so the run resumes in a coherent state.
 - `END_OF_EMULATION` is the corresponding clean-shutdown protocol — nodes notify each other before exiting.
 
@@ -140,22 +141,23 @@ The checkpoint takes effect at **a quantum-aligned virtual time** — see next s
 
 ## Sampling-unit alignment
 
-Each node has its own sampling unit, but **virtual time is global**, so the sampling units across nodes line up. That alignment comes from the **quantum boundary**, not from `syncs_list`:
+Each node has its own sampling unit, but **virtual time is global**, so the sampling units across nodes line up. That alignment comes from the **quantum boundary**, not from the links' `sync` flag:
 
-- `syncs_list = 'true' | 'false'` per link controls whether WWT *message-level* sync (the `MSG_TYPE_SYNC` exchange) is required on that link.
-- Sampling-unit start/end always happens at a quantum boundary, regardless of `syncs_list`.
+- `nics[i].sync` controls whether WWT *message-level* sync (the `MSG_TYPE_SYNC` exchange) is required on that link.
+- Sampling-unit start/end always happens at a quantum boundary, regardless of `sync`.
 
-That's also why WormCacheQFlex doesn't have to know about multi-node: when it fires `savevm_cb`, it just signals "snapshot now" and yields to PDES, which lands the actual checkpoint at the next quantum-aligned virtual time. See [WormCacheQFlex/MULTI_NODE.md](WormCacheQFlex/MULTI_NODE.md).
+That's also why WormCache doesn't have to know about multi-node: when it fires `savevm_cb`, it just signals "snapshot now" and yields to PDES, which lands the actual checkpoint at the next quantum-aligned virtual time. See [WormCache/MULTI_NODE.md](WormCache/MULTI_NODE.md).
 
 ## Per-submodule responsibilities (the "hub" view)
 
 One paragraph each. Each submodule has its own `MULTI_NODE.md` for the full story.
 
-- **[parallel-qemu/](parallel-qemu/)** ([MULTI_NODE.md](parallel-qemu/MULTI_NODE.md)) — owns the canonical `net/pdes-*.c` source. Provides virtual time during phases 1–3 via icount. Loads [WormCacheQFlex](WormCacheQFlex/) as a `-plugin`. The fork that the `multi` Typer command launches.
-- **[qemu/](qemu/)** ([MULTI_NODE.md](qemu/MULTI_NODE.md)) — carries an in-sync copy of the same PDES code. Used in phase 4 (timing). Provides virtual time via Flexus cycle count surfaced by the middleware tick — **not** icount.
-- **[qemu/middleware/](qemu/middleware/)** ([MULTI_NODE.md](qemu/middleware/MULTI_NODE.md)) — owns the pause handshake (`pause`/`resume`/`is_paused` in `FLEXUS_API_t`) and the virtual-time path (Flexus's `tick` callback into QEMU). `snapvm-external` writes the per-node CPU+memory state during distributed snapshots.
+- **[qemu-pdes/](qemu-pdes/)** — owns the PDES source (`net/pdes-*.c`, `include/net/pdes-*.h`): engine, WWT, shm communicator, distributed-snapshot drain. Compiled into both QEMU forks; edit it once.
+- **[fw-qemu/](fw-qemu/)** ([MULTI_NODE.md](fw-qemu/MULTI_NODE.md)) — the FW fork. Provides virtual time during phases 1–3 via icount. Loads [WormCache](WormCache/) as a `-plugin`. The fork that the `multi` Typer command launches.
+- **[timing-qemu/](timing-qemu/)** ([MULTI_NODE.md](timing-qemu/MULTI_NODE.md)) — the timing fork, used in phase 4. Provides virtual time via Flexus cycle count surfaced by the middleware tick — **not** icount.
+- **[timing-qemu/middleware/](timing-qemu/middleware/)** ([MULTI_NODE.md](timing-qemu/middleware/MULTI_NODE.md)) — owns the pause handshake (`pause`/`resume`/`is_paused` in `FLEXUS_API_t`) and the virtual-time path (Flexus's `tick` callback into QEMU). `snapvm-external` writes the per-node CPU+memory state during distributed snapshots.
 - **[flexus/](flexus/)** ([MULTI_NODE.md](flexus/MULTI_NODE.md)) — **is the clock** in the timing phase. Implements pause/resume/is_paused so PDES (via the middleware) can stall it on a sync boundary. Cycle count from `tick` is what becomes virtual time for PDES.
-- **[WormCacheQFlex/](WormCacheQFlex/)** ([MULTI_NODE.md](WormCacheQFlex/MULTI_NODE.md)) — multi-node-naive. The only multi-node-relevant moment is signalling "snapshot now" and yielding to PDES; PDES picks the quantum-aligned virtual time the snapshot lands at. NUMA in WormCache code is intra-chip, not multi-node.
+- **[WormCache/](WormCache/)** ([MULTI_NODE.md](WormCache/MULTI_NODE.md)) — multi-node-naive. The only multi-node-relevant moment is signalling "snapshot now" and yielding to PDES; PDES picks the quantum-aligned virtual time the snapshot lands at. NUMA in WormCache code is intra-chip, not multi-node.
 
 ## Python-side dispatch: `sub_experiments` + `mp.Process`
 
@@ -182,15 +184,16 @@ See [tests/realrun/multi.yaml](tests/realrun/multi.yaml) for the canonical YAML,
 - **After a crash, run `./clean_up.sh`** before retrying — it removes `/dev/shm/pdes*` and kills lingering qemu processes.
 - **One `./qflex` invocation per phase, all nodes.** Use a multi-node YAML (see [tests/realrun/multi.yaml](tests/realrun/multi.yaml)) and the executor fans out automatically. The legacy `./qflex multi` ([commands/multinode.py](commands/multinode.py)) is a single-node `gdb --args ./qemu-system-aarch64 ...` wrapper — kept for one-off debugging, but the dispatch path is the recommended way.
 - **e1000 vs virtio-net-pci.** virtio-net-pci is cheaper — less I/O work simulated/emulated. Pick e1000 for higher fidelity, virtio for speed.
-- **Flag types are strings.** `syncs_list` entries are `'true'` / `'false'` strings, not Python bools.
-- **MAC addresses are derived from `node_number`.** [commands/config.py:373](commands/config.py#L373): `mac=52:54:00:aa:bb:<node_number*10 + i>` — guarantees uniqueness across nodes for up to 10 neighbours per node.
+- **`sync` is a bool in `nics`;** only the deprecated `syncs_list` spelling takes `'true'` / `'false'` strings.
+- **MAC addresses are derived from `node_number`.** `setup_nic_args()` in [commands/config.py](commands/config.py): `mac=52:54:00:aa:bb:<node_number*10 + i>` — guarantees uniqueness across nodes for up to 10 NICs per node.
 - **Telnet monitor port:** if `use_telnet_monitor` is on, the port defaults to `55558 + node_number` so multiple nodes don't collide. For Path A (interaction_script on boot/load), a separate **serial** telnet port defaults to `55600 + node_number` — see the `boot-load-interactive` skill for the rationale (monitor-on-telnet for savevm; serial-on-telnet for the guest console; never multiplexed via Ctrl-A C when an `expect` script is in the loop).
-- **`savevm` over the monitor is master-only under multi-node.** PDES `savevm` triggers a `DRAIN_START` / `DRAIN_END` coordination across every node and persists per-node CPU+memory state as part of the distributed snapshot. Node 0 sends the command; non-master nodes use a *different* `interaction_script` whose job is to keep their QEMU alive (so they can participate in the drain) until the master finishes — typically by polling a sentinel file the master writes after `savevm` returns. Wiring the same `interaction_script` to every leaf when a snapshot is involved is a bug. See a `tests/realrun/` savevm-create fixture for the canonical split (`boot_create_and_savevm_master.exp` for node 0, `boot_create_and_wait.exp` for the rest) and the `boot-load-interactive` skill for more.
+- **`savevm` over the monitor is master-only under multi-node.** PDES `savevm` triggers a `DRAIN_START` / `DRAIN_END` coordination across every node and persists per-node CPU+memory state as part of the distributed snapshot. Node 0 sends the command; non-master nodes use a *different* `interaction_script` whose job is to keep their QEMU alive (so they can participate in the drain) until the master finishes — typically by polling a sentinel file the master writes after `savevm` returns. Wiring the same `interaction_script` to every leaf when a snapshot is involved is a bug. See the MS boot pair for the canonical split ([conf/MS/expects/boot_savevm_booted_master.exp](conf/MS/expects/boot_savevm_booted_master.exp) for node 0, [conf/MS/expects/boot_savevm_booted_wait.exp](conf/MS/expects/boot_savevm_booted_wait.exp) for the rest) and the `boot-load-interactive` skill for more.
 
 ## See also
 
-- [parallel-qemu/MULTI_NODE.md](parallel-qemu/MULTI_NODE.md) — owner of the canonical PDES code; FW-phase clock source.
-- [qemu/MULTI_NODE.md](qemu/MULTI_NODE.md) — timing-phase QEMU; in-sync PDES copy; honours pause from PDES.
-- [qemu/middleware/MULTI_NODE.md](qemu/middleware/MULTI_NODE.md) — the pause handshake and virtual-time path between QEMU and Flexus.
+- [fw-qemu/MULTI_NODE.md](fw-qemu/MULTI_NODE.md) — the FW fork; FW-phase clock source.
+- [timing-qemu/MULTI_NODE.md](timing-qemu/MULTI_NODE.md) — timing-phase QEMU; honours pause from PDES.
+- [timing-qemu/middleware/MULTI_NODE.md](timing-qemu/middleware/MULTI_NODE.md) — the pause handshake and virtual-time path between QEMU and Flexus.
 - [flexus/MULTI_NODE.md](flexus/MULTI_NODE.md) — the cycle-count clock that drives PDES in the timing phase.
-- [WormCacheQFlex/MULTI_NODE.md](WormCacheQFlex/MULTI_NODE.md) — yields to PDES on snapshot; otherwise multi-node-naive.
+- [WormCache/MULTI_NODE.md](WormCache/MULTI_NODE.md) — yields to PDES on snapshot; otherwise multi-node-naive.
+- [qemu-pdes/](qemu-pdes/) — the PDES source both forks compile.

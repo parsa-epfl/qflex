@@ -11,6 +11,7 @@ class ReportDataMovementCommand(Executor):
     /proc/interrupts deltas and, for multi-node, the PDES wire counters, after result_new.py's own U-IPC tables over
     timing.csv. Needs `result` (timing.csv) and `generate-test-communication` (the captures) to have run.
     """
+    NEEDS_PDES_PEER_KILL = False   # no qemu runs here
 
     def __init__(self, experiment_context: ExperimentContext):
         self.experiment_context = experiment_context

@@ -17,7 +17,7 @@ A separate set of **real-run** test files (`tests/test_chained_pipeline.py / tes
 
 | Path | Purpose |
 |---|---|
-| [Makefile](../../../Makefile) | `test:` → all tests (set `QFLEX_RECOMPILE=1` to recompile qemu + parallel-qemu + flexus in the `qflex_test` container before pytest runs — see [Recompiling submodules before tests](#recompiling-submodules-before-tests-qflex_recompile1)); `test-verbose:` → `-v -s --tb=long`; `test-real-one TEST=<nodeid>` → single test/file with `QFLEX_REAL_RUN_TESTS=1` set. |
+| [Makefile](../../../Makefile) | `test:` → all tests (set `QFLEX_RECOMPILE=1` to recompile timing-qemu + fw-qemu + flexus in the `qflex_test` container before pytest runs — see [Recompiling submodules before tests](#recompiling-submodules-before-tests-qflex_recompile1)); `test-verbose:` → `-v -s --tb=long`; `test-one TEST=<nodeid>` → single dry-run test/file; `test-real-one TEST=<nodeid>` → single test/file with `QFLEX_REAL_RUN_TESTS=1` set. |
 | [tests/__init__.py](../../../tests/__init__.py) | Empty — makes `tests` a package. |
 | [tests/conftest.py](../../../tests/conftest.py) | Dry-run parser (`parse_dry_run_blocks`, `DryRunBlock`), stdout capture (`capture_dry_run_stdout`), fixtures (`mock_mounting_folder`, `multi_context`, `login_ls_script`), shared helpers (`pin_per_sub`, `assert_two_node_master_first`). Also the **real-run helpers**: `_docker_available`, `_qflex_image_present`, `_exec_in_container`, and the session-scoped `dev_container` fixture (start `qflex_test` in background, yield mounting folder, stop on teardown). |
 | [tests/test_boot.py](../../../tests/test_boot.py) | Boot phase: vanilla two-node, Path A (interaction_script) for single-node + two-node, Path B (interactive_tmux). |
@@ -182,13 +182,12 @@ The fixture set lives in [tests/realrun/](../../../tests/realrun/):
 
 ```
 tests/realrun/
-├── dc-alpine-login.yaml             # used by test_alpine_login_and_ls_real_run
-├── dc-multi-savevm-create.yaml      # used by test_01 (boot+savevm)
-├── dc-multi-savevm-verify.yaml      # used by test_02 (load+verify)
-├── login_and_ls.exp                 # the expect script for the alpine test
-├── boot_create_and_savevm_master.exp
-├── boot_create_and_wait.exp
-└── loaded_test_verify_and_swap_workload.exp
+├── base.yaml, single.yaml, multi.yaml           # full-fidelity bases the per-test YAMLs extend
+├── test-base-single.yaml, test-base-multi.yaml  # test-only overrides on top of them
+├── dc-single*.yaml, dc-multi*.yaml              # one YAML per chained-pipeline test (boot/load/init/fw variants)
+├── login_and_ls.exp                             # the expect script for the alpine test
+├── boot_create_and_savevm_master.exp, boot_create_and_wait.exp
+└── loaded_test_*.exp                            # load-phase expects (verify / swap workload / create)
 ```
 
 Each YAML `extends: <base>` (the full-fidelity bases `base.yaml` / `single.yaml` / `multi.yaml`, colocated under `tests/realrun/`) so defaults flow through — change `tests/realrun/multi.yaml` and every multi-node test follows. Sibling lookup resolves cleanly through [`load_config`](../../../dep_injection/config_loader.py) (it does `path.parent / parent_name.yaml`).
@@ -223,7 +222,7 @@ Test fixture-wise, [tests/conftest.py](../../../tests/conftest.py)'s `dev_contai
 
 ## Recompiling submodules before tests (`QFLEX_RECOMPILE=1`)
 
-Set `QFLEX_RECOMPILE=1` on `make test` to recompile qemu + parallel-qemu + flexus inside the `qflex_test` container before pytest runs. The Makefile target shells out to `python -m tests.container_compiler --include-flexus`, which is the same `compile_in_container(...)` function `test-iterate` calls — `test-iterate` passes `include_flexus=False` (qemu/parallel-qemu only, optimised for fast PDES iteration); the `--include-flexus` script entry adds `make flexus-config && make flexus-build MODE=$QFLEX_ITERATE_MODE`. The container is started (background) if it isn't already running and is left running afterwards so subsequent `QFLEX_REAL_RUN_TESTS=1` invocations reuse the freshly-built `-saved/` and `kraken_out/` trees inside it.
+Set `QFLEX_RECOMPILE=1` on `make test` to recompile timing-qemu + fw-qemu + flexus inside the `qflex_test` container before pytest runs. The Makefile target shells out to `python -m tests.container_compiler --include-flexus`, which is the same `compile_in_container(...)` function `test-iterate` calls — `test-iterate` passes `include_flexus=False` (the two qemu forks only, optimised for fast PDES iteration); the `--include-flexus` script entry adds `make flexus-config && make flexus-build MODE=$QFLEX_ITERATE_MODE`. The container is started (background) if it isn't already running and is left running afterwards so subsequent `QFLEX_REAL_RUN_TESTS=1` invocations reuse the freshly-built `-saved/` and `kraken_out/` trees inside it.
 
 `QFLEX_RECOMPILE=1` is independent of `QFLEX_REAL_RUN_TESTS=1`; combine them when an iteration on submodule C source needs to reach real-run tests:
 
@@ -248,19 +247,19 @@ If you add another peer-connectivity-style precondition to a multi-node expect s
 
 ## Don't wait endlessly when running real tests
 
-For a pass case the test is short (~1-2 minutes); for a stuck case it can sit for the full 30-min `_exec_in_container` timeout. Don't wait passively for the runtime's "command completed" notification — actively check whether the test is making progress. The shape that works:
+For a pass case the test is short (~1-2 minutes); for a stuck case it can sit for the full 30-min `_exec_in_container` timeout. Don't wait passively — actively check whether the test is making progress. The shape that works:
 
-1. Run the test with **foreground** Bash (NOT `run_in_background: true`, NOT `Monitor`) at the longest reasonable timeout the runtime supports. Foreground returns the captured tool output back to you; `run_in_background` and `Monitor` both write their tracking files into `/tmp/claude-291753/...`, which fills the boot disk and bricks bash with `ENOSPC`.
+1. Run the test with **foreground** Bash at the longest reasonable timeout the runtime supports. Foreground returns the captured tool output back to you; background-command and monitor features write their tracking files under `/tmp`, which fills the boot disk and bricks bash with `ENOSPC`.
 
    ```
    make test-real-one TEST=tests/test_chained_pipeline.py::test_02_load_two_nodes_verify_files 2>&1 | tail -50
    ```
 
 2. While the test runs, between iterations of waiting, periodically `Read` the existing log files in the experiment folder — they're being written *as the test runs*, no need to add new redirects:
-   - `/mnt/sdc/data-caching-1c/experiments/<sub>/Load.log` / `Boot.log` (qemu+gdb stdout)
-   - `/mnt/sdc/data-caching-1c/experiments/<sub>/Load.err` / `Boot.err` (qemu+gdb stderr — segfaults land here)
-   - `/mnt/sdc/data-caching-1c/experiments/<sub>/expect_log.txt` (full bidirectional dialogue with telnet)
-   - `/mnt/sdc/data-caching-1c/experiments/<sub>/ls_after_*.txt` (the captures the test asserts on)
+   - `<mounting_folder>/experiments/<sub>/Load.log` / `Boot.log` (qemu+gdb stdout)
+   - `<mounting_folder>/experiments/<sub>/Load.err` / `Boot.err` (qemu+gdb stderr — segfaults land here)
+   - `<mounting_folder>/experiments/<sub>/expect_log.txt` (full bidirectional dialogue with telnet)
+   - `<mounting_folder>/experiments/<sub>/ls_after_*.txt` (the captures the test asserts on)
 
 3. Cross-check `ps -ef | grep qemu-system | grep -v grep` and `ls /dev/shm/pdes*`. If the captures are written, qemu is still chewing CPU, and the expect logs show no progress — that's stuck. Diagnose immediately rather than waiting another 30 minutes.
 
@@ -268,11 +267,11 @@ For a pass case the test is short (~1-2 minutes); for a stuck case it can sit fo
 
 ## Don't write to /tmp / boot disk
 
-This is a footgun that bit this session several times: filling `/tmp` (or any boot-disk path) kills bash with `ENOSPC` and the user has to manually free space before any tool call can succeed. Specific things that do this:
+Filling `/tmp` (or any boot-disk path) kills bash with `ENOSPC` and the user has to manually free space before any tool call can succeed. Specific things that do this:
 
 - `cmd > /tmp/log` / `pytest > /tmp/out` redirects you've added.
-- `Bash(run_in_background: true)` — the runtime captures the output to `/tmp/claude-291753/...`.
-- `Monitor` — same, plus it polls and writes events.
+- Background-command features of the assistant runtime — they capture the output under `/tmp`.
+- Monitor / watch features — same, plus they poll and write events.
 
 For real-run tests use **foreground** Bash. If you genuinely need to persist intermediate output, redirect into the experiment folder under the user's mount — and check whether the executor / expect script *already* writes what you want there (it usually does: `Load.log`, `Load.err`, `expect_log.txt` are all there for free).
 

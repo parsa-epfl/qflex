@@ -32,20 +32,18 @@ def boot(
 
 ```bash
 # 1) YAML only — the practical path; everything from the file
-./qflex boot -c conf/dc.yaml
+./qflex boot -c conf/MS/ms.yaml
 
 # 2) YAML via env var (same effect, no flag — useful when scripting)
-QFLEX_CONFIG=conf/dc.yaml ./qflex boot
+QFLEX_CONFIG=conf/MS/ms.yaml ./qflex boot
 
 # 3) Pure CLI — no YAML; every factory-required field must be passed as a flag
-./qflex boot --core-count 16 --quantum-size 1000 --doubled-vcpu \
-             --llc-size-per-tile-mb 2 --is-parallel --network none \
-             --memory-gb 64 --host-name zen3 --workload-name web_search \
-             --primary-core-start 0 --is-consolidated --primary-ipc 1.5 \
-             --population-seconds 5
+./qflex boot --quantum-size 1000 --llc-size-per-tile-mb 2 --is-parallel \
+             --core-count 1 --memory-gb 64 --network none --workload-name media-streaming \
+             --population-seconds 5 --working-folder <mounting_folder> --image-name root.qcow2
 
 # 4) YAML + selective CLI overrides — YAML is the base, passed flags win
-./qflex boot -c conf/dc.yaml --core-count 32 --no-doubled-vcpu
+./qflex boot -c conf/MS/ms.yaml --core-count 2 --no-doubled-vcpu
 ```
 
 ## Precedence rule (low → high; later wins)
@@ -162,9 +160,9 @@ For **list-typed** fields (`List[int]`, `List[str]`, `Optional[List[float]]`, �
 
 ```sh
 ./qflex get-experiment-folder -c tests/realrun/dc-multi.yaml | grep '^/'
-# /mnt/sdc/data-caching-1c/experiments/qflex_test_multi
-# /mnt/sdc/data-caching-1c/experiments/qflex_test_multi-node-0
-# /mnt/sdc/data-caching-1c/experiments/qflex_test_multi-node-1
+# <mounting_folder>/experiments/qflex_test_multi
+# <mounting_folder>/experiments/qflex_test_multi-node-0
+# <mounting_folder>/experiments/qflex_test_multi-node-1
 ```
 
 The `grep '^/'` filter drops the factory's `Node X has neighbors:` debug lines that share stdout. For YAMLs with `keep_experiment_unique: true`, the printed path includes a fresh timestamp and won't match the run that already finished — for those, glob `<base>-*/` and pick the latest mtime.

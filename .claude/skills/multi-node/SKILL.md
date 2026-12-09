@@ -105,6 +105,6 @@ reached. Any change to the gates above must preserve this (don't gate single-nod
 ## Files
 
 `qemu-pdes/net/{pdes-engine,pdes-wwt,pdes-checkpoint}.c` + `include/net/pdes-*.h` (the single shared PDES
-source compiled into both `parallel-qemu` and `qemu` via their `net/meson.build`); `migration/savevm.c`
-in each fork (the `save_snapshot` defer + `pdes_drain` call); `qemu/middleware/libqflex/libqflex.c`
+source compiled into both `fw-qemu` and `timing-qemu` via their `net/meson.build`); `migration/savevm.c`
+in each fork (the `save_snapshot` defer + `pdes_drain` call); `timing-qemu/middleware/libqflex/libqflex.c`
 (`libqflex_can_stop`, `libqflex_stop`). Edit the shared `qemu-pdes/` copy once; it reaches both forks.
