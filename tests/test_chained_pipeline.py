@@ -696,9 +696,8 @@ def _assert_idx_outputs(mounting: str, sub: str, partition_number: int,
     is missing earlier idxs, the overwrite-instead-of-append regression is back.
 
     The `all.measurement.end.log` file is allowed to be missing on individual
-    idxs (the peer-kill race in commands/executer.py + parallel-qemu PDES exit
-    can SIGKILL the lagging node mid-flush — see the "PDES peer-kill end.log"
-    TODO in CLAUDE.md). This function does NOT assert on it directly; instead
+    idxs (the peer-kill race in commands/executer.py + the PDES exit of fw-qemu
+    can SIGKILL the lagging node mid-flush). This function does NOT assert on it directly; instead
     it returns the list of missing-end.log paths so the caller can apply a
     single global "at most one missing per test" budget across all checked
     (node, partition) pairs.

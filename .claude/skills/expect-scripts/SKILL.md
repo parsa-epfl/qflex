@@ -182,7 +182,7 @@ Two different package managers, two different network prerequisites:
   busybox built-in / procfs / a tool-free handshake (a `nc_ready` flag + a
   host-clock `sleep`) over probing with a tool one node lacks.
 - **Inside a docker container running in the guest you are NOT in Alpine.** The
-  cloudsuite / xusine images are Debian/Ubuntu-based, so to add something there
+  cloudsuite workload images are Debian/Ubuntu-based, so to add something there
   use `apt-get update && apt-get install -y <pkg>` (and the container needs its
   own egress — it shares the guest's `--net host`, so the eth1 lease above must
   already work).

@@ -132,7 +132,7 @@ For **actually running qflex commands inside the dev container from this assista
 
 ## Common pitfalls
 
-- **`--mounting-folder` is the host path; the container sees the same absolute path.** Don't try to remap it. YAMLs that set `mounting_folder: /mnt/sdc/...` work identically inside and outside the container because of this.
+- **`--mounting-folder` is the host path; the container sees the same absolute path.** Don't try to remap it. YAMLs that set `working_folder` to an absolute host path work identically inside and outside the container because of this.
 - **`-it` requires a tty.** Running interactive `./dep start-docker` from a script / agent context errors with `the input device is not a TTY`. Use `./dep start-docker --background` + `./dep exec` instead.
 - **`./dep exec` requires the named container to be running.** Without it, `docker exec` fails with `No such container: qflex-dev`. Run `./dep start-docker --background` first, or check with `docker ps --filter name=qflex-dev`.
 - **Container name conflict.** Re-running `./dep start-docker --background` while one is already up errors with `container name "/qflex-dev" is already in use`. `./dep stop-docker` first, or pass a different `--container-name`.

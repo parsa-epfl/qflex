@@ -18,8 +18,7 @@ Invoke via either Makefile target:
 * `make test QFLEX_RECOMPILE=1` → `python -m tests.container_compiler --include-flexus`
   (timing-qemu + fw-qemu + flexus + kraken libs) before the pytest run.
 
-Claude must NEVER invoke this autonomously — it is intended for the user to
-trigger when iterating on phase-1 code changes between real-run runs.
+Meant to be run by hand when iterating on QEMU/PDES source between real-run tests.
 
 To clean up the container manually:
     ./dep stop-docker --container-name qflex_test

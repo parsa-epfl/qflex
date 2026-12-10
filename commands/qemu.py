@@ -125,10 +125,6 @@ class QemuCommonArgParser:
 
     def get_qemu_base_args(self) -> str:
 
-        # TODO REMOVE the hardcoded drive 
-        # TODO remove second seed file
-        # self.node_number = 1
-
         image_arg = self.get_image_arg()
         loadvm = self.get_load_vm()
 
