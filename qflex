@@ -210,11 +210,13 @@ def partition_cleanup(
 @data_class_wrap(create_experiment_context, name="experiment_context")
 def unpartition(
     experiment_context: ExperimentContext,
+    force: Annotated[bool, typer.Option(help="Also delete the simulation results (result_*) in the partitions.")] = False,
 ):
     """
-    This command unpartitions the directories created by the partition command.
+    This command moves the checkpoints of every partition back to the run folder and removes the partitions,
+    so they can be partitioned again. Unlike partition-cleanup, it keeps the checkpoints.
     """
-    unpartition_executor = UnPartitionCommand(experiment_context=experiment_context)
+    unpartition_executor = UnPartitionCommand(experiment_context=experiment_context, force=force)
     unpartition_executor.execute(to_stdio=True, run_in_background=False)
 
 
@@ -293,7 +295,8 @@ def result(
     simulated to the end. It writes the suggested sample size to NEXT_SAMPLE_SIZE and exits with 255 if the
     sampling error bound (acceptable_error) is not met on some node. It does not modify core_info.csv; use train.
     """
-    RunResultCommand(experiment_context=experiment_context, allow_incomplete=allow_incomplete).execute(to_stdio=True, run_in_background=False)
+    if not RunResultCommand(experiment_context=experiment_context, allow_incomplete=allow_incomplete).execute(to_stdio=True, run_in_background=False):
+        raise typer.Exit(1)
     leaves = [l for l in (experiment_context.sub_experiments or [experiment_context]) if not l.all_phantom_cores]
     if any(read_next_sample_size(leaf) > leaf.sample_size for leaf in leaves):
         raise typer.Exit(255)

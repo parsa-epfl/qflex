@@ -250,8 +250,7 @@ class VanillaQemuArgParser(QemuCommonArgParser):
         single_step_command + \
         log_command + \
         lib_qflex_command + \
-        mode_command + \
-        f" {self.experiment_context.extra_qemu_args} "
+        mode_command
         print("="*50+"QEMU command arguments:"+"="*50)
         print(qemu_args)
         return qemu_args

@@ -409,38 +409,8 @@ class ExperimentContext(BaseModel):
         if self.use_image_directly:
             self.image_address = f"{self.image_folder}/{self.image_name}"
         else:
-            # TODO add some checks for this
-            # Check if base image exists in root folder
-            # TODO remove this part, too
-            raise Exception("Deprecated")
-            self.image_address = f"{self.image_folder}/experiments/{self.experiment_name}/{self.image_name}"
-            experiment_folder_for_images_exists = os.path.exists(self.get_experiment_folder_address())
-            experimage_image_exists = os.path.exists(self.get_local_image_address())
+            raise ValueError("use_image_directly: false is no longer supported; set use_image_directly: true to run on the image in image_folder.")
 
-            if not experiment_folder_for_images_exists:
-                os.makedirs(self.get_experiment_folder_address(), exist_ok=True)
-
-            if experimage_image_exists:
-                print(f"Experiment image {self.get_local_image_address()} already exists.")
-                
-            else:
-                # The following is done as images can get big and this way they can be mounted on storage with more space if needed
-                # copy the base image based on the experiment name then link it on experiment folder
-                print("Creating experiment folder and copying base image...")
-                # create folder in image folder
-                if not os.path.exists(f"{self.image_folder}/experiments"):
-                    os.makedirs(f"{self.image_folder}/experiments", exist_ok=False)
-                os.makedirs(f"{self.image_folder}/experiments/{self.experiment_name}", exist_ok=True)
-                print("created folder in images folder for this experiment, copying image...")
-                # Copy file to the new folder
-                print(f"cp {self.image_folder}/{self.image_name} {self.image_folder}/experiments/{self.experiment_name}/{self.image_name}")
-                os.system(f"cp -u {self.image_folder}/{self.image_name} {self.image_folder}/experiments/{self.experiment_name}/{self.image_name}")
-                print("copied image, creating symlink...")
-                
-                # Create a symlink to the new image in the experiment folder
-                os.symlink(f"{self.image_folder}/experiments/{self.experiment_name}/{self.image_name}", self.get_local_image_address())
-                print(f"Linked image to")
-            
         if self.node_number >= 0:
             if self.copy_image_per_node:
                 self.image_address, self.image_name = self.copy_image_for_node(self.image_folder, self.image_name)

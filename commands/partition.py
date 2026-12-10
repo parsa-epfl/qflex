@@ -97,17 +97,22 @@ class CleanPartitionCommand(PartitionCommand):
 
 class UnPartitionCommand(PartitionCommand):
 
-    def __init__(self, experiment_context: ExperimentContext):
+    def __init__(self, experiment_context: ExperimentContext, force: bool = False):
         self.experiment_context = experiment_context
+        self.force = force
 
     def cmd(self):
         check_no_partition_running(self.experiment_folder)
         run = f"{self.experiment_folder}/run"
+        results = glob.glob(f"{run}/partition_*/result_*")
+        if results and not self.force:
+            raise RuntimeError(f"Error: the partitions hold {len(results)} simulation results (result_*), which unpartition deletes. "
+                               "Run `./qflex result` first if you need them, then rerun with --force.")
         # Only the checkpoint files move back (the partitions' links and results are dropped with the folders).
         moves = " ".join(f"{run}/partition_*/{g}" for g in CHECKPOINT_GLOBS)
         return [
             f"echo running 'mv {moves} {run}'",
-            f"for f in {moves}; do [ -e \"$f\" ] && mv \"$f\" {run}/; done",
+            f"for f in {moves}; do if [ -e \"$f\" ]; then mv \"$f\" {run}/ || exit 1; fi; done",
             f"echo running 'rm -rf {run}/partition_*'",
             f"rm -rf {run}/partition_*",
             "echo unpartitioned successfully",

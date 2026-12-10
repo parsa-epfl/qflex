@@ -46,14 +46,16 @@ class FunctionalWarming(SimulationCommand):
             f"init_threshold={sampling_interval},interval={sampling_interval},count={sample_size}",
             self.experiment_context.use_gdb,
         )
-        tock_command = " tock=$(($(date +%s%N) / 1000000)) "
-        time_command = ' echo "Elapsed: $((tock - tick)) ms " '
+        tick_command = "tick=$(($(date +%s%N) / 1000000))"
+        tock_command = "tock=$(($(date +%s%N) / 1000000))"
+        time_command = 'echo "Elapsed: $((tock - tick)) ms"'
         return [
             f"cd {self.experiment_context.get_experiment_folder_address()}/run",
             # Read by `result` to check that every requested checkpoint was simulated.
             f"echo {sample_size} > {FW_SAMPLE_SIZE_FILE}",
-            tock_command,
+            tick_command,
             fw_cmd,
+            tock_command,
             time_command,
             # TODO add the proper conditions to only create log and fp_gen_speed at the right time
             "rm -rf fp_gen_speed",

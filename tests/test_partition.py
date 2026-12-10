@@ -4,6 +4,8 @@ only parallelism is the multi-node sub_experiments dispatch."""
 import os
 import shutil
 
+import pytest
+
 from .conftest import (
     capture_dry_run_stdout,
     parse_dry_run_blocks,
@@ -42,6 +44,12 @@ def test_clean_partition_two_nodes(multi_context):
 def test_unpartition_two_nodes(multi_context):
     from commands.partition import UnPartitionCommand
     with capture_dry_run_stdout() as buf:
-        UnPartitionCommand(experiment_context=multi_context).execute()
+        UnPartitionCommand(experiment_context=multi_context, force=True).execute()
     blocks = parse_dry_run_blocks(buf.getvalue())
     assert_two_node_master_first(blocks, "UnPartitionCommand", "UnPartitionCommand_node")
+
+
+def test_unpartition_refuses_to_delete_results(multi_context):
+    from commands.partition import UnPartitionCommand
+    with pytest.raises(RuntimeError, match="result_"):
+        UnPartitionCommand(experiment_context=multi_context.sub_experiments[0]).cmd()
