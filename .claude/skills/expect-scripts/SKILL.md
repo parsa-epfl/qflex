@@ -214,7 +214,7 @@ Pick by what the call is waiting for, not by what feels generous:
 | **Fresh-boot** wait for `[Ll]ogin: ` (no `loadvm`) | `$BUDGET_BOOT_LOGIN_S` | UEFI + GRUB + kernel boot under multi-node PDES (`quantum size=10000` + WWT sync) runs orders of magnitude slower than wall-clock. 60 s is not enough; observed ~30 s wall-clock to get GRUB countdown from `2s` → `0s`, then much more for the kernel to reach the getty banner. Same class as `BUDGET_CHECKPOINTING_S`. |
 | Post-login waits: password, shell prompt, monitor `(qemu) ` not after a checkpoint | `$BUDGET_PROMPT_S` | Once the kernel is up, guest interaction is fast. Keep a tight cap so a wedged shell fails fast. |
 | `expect` block waiting for `(qemu) ` after `savevm` / `loadvm` / `delvm` | `$BUDGET_CHECKPOINTING_S` | Distributed savevm drains across all nodes and serialises CPU+memory state — minutes, not seconds. |
-| Polling the follower's own `Boot.log` for `savevm log 7` | `$BUDGET_CHECKPOINTING_S` | Per-node savevm finalisation; same class as the master's `(qemu) ` wait. |
+| Polling the follower's own `Boot.log` for the savevm completion line (`savevm <name>: complete`) | `$BUDGET_CHECKPOINTING_S` | Per-node savevm finalisation; same class as the master's `(qemu) ` wait. |
 | Login prompts on a `loadvm`-resumed run | `$BUDGET_DEFAULT_S` | The snapshot already captured the guest at the prompt — there's no kernel to boot. |
 
 The canonical `connect_telnet` proc taking the budget as an argument:
@@ -422,14 +422,14 @@ Multi-node tests pair an expect-driven leaf on each node. If one node finishes (
 
 Don't try to add cross-node coordination at the script level (e.g. "wait for sibling capture sentinel before quitting"). The peer-kill pattern is already in place; layering more sentinels on top tends to introduce the very deadlocks you're trying to avoid.
 
-## Multi-node `savevm` is master-only — and the deterministic completion signal is `savevm log 7`
+## Multi-node `savevm` is master-only — and the deterministic completion signal is the savevm completion line (`savevm <name>: complete`)
 
-PDES `savevm` issues `DRAIN_START` / `DRAIN_END` across every node — it's a distributed snapshot. The drain side-effect is that **every** node serialises its own CPU+memory into its own per-node qcow2; only the master issues the monitor command, but every node writes a snapshot. So:
+PDES `savevm` is announced on the master's next SYNC (`CTRL_CKP_REQUEST`) and every node saves at that quantum round — it's a distributed snapshot. The drain side-effect is that **every** node serialises its own CPU+memory into its own per-node qcow2; only the master issues the monitor command, but every node writes a snapshot. So:
 
-- **Wire two different scripts in the YAML.** Master leaf gets a script that issues `savevm`. Follower leaves get a script that does NOT issue `savevm`. If both issue it, the drain is double-driven → corrupt snapshot. The [tests/realrun/dc-multi-savevm-create.yaml](../../../tests/realrun/dc-multi-savevm-create.yaml) fixture is the reference for per-leaf `interaction_script` wiring.
+- **Wire two different scripts in the YAML.** Master leaf gets a script that issues `savevm`. Follower leaves get a script that does NOT issue `savevm`. If both issue it, the drain is double-driven → corrupt snapshot. The [tests/realrun/dc-multi-init.yaml](../../../tests/realrun/dc-multi-init.yaml) fixture (boot_login_savevm.exp / boot_login_wait.exp) is the reference for per-leaf `interaction_script` wiring.
 - **Don't branch a single script on `NODE_NUMBER` if you can avoid it** — keep two files. Each script can refuse to run on the wrong node with an early `if {$node_number > 0} { exit 1 }` (or the master's mirror).
 
-The deterministic "per-node savevm finished" signal is the literal string `savevm log 7` in the bash-redirected `Boot.log` — that's the last `printf` inside QEMU's `save_snapshot()` (`migration/savevm.c`). Use it for sync, **not** sentinel files written from the script (those don't tell you whether the per-node save itself returned) and **not** `expect eof` on the serial spawn (eof reactively waits for `_kill_peer_qemus` to SIGKILL the peer, which is timing-dependent and can land *before* the per-node save has finalised).
+The deterministic "per-node savevm finished" signal is the literal string the savevm completion line (`savevm <name>: complete`) in the bash-redirected `Boot.log` — that's the last `printf` inside QEMU's `save_snapshot()` (`migration/savevm.c`). Use it for sync, **not** sentinel files written from the script (those don't tell you whether the per-node save itself returned) and **not** `expect eof` on the serial spawn (eof reactively waits for `_kill_peer_qemus` to SIGKILL the peer, which is timing-dependent and can land *before* the per-node save has finalised).
 
 ### Master script
 
@@ -449,7 +449,7 @@ The 5 s settle is NOT a polled handshake — it's a buffer between master's drai
 
 ### Follower script
 
-The follower must wait for *its own* `savevm log 7` in *its own* Boot.log — that's the bash-redirected stdout the executor sets up at `$exp_folder/Boot.log`. The canonical proc:
+The follower must wait for *its own* the savevm completion line (`savevm <name>: complete`) in *its own* Boot.log — that's the bash-redirected stdout the executor sets up at `$exp_folder/Boot.log`. The canonical proc:
 
 ```tcl
 proc wait_for_substring {path needle budget_seconds} {
@@ -465,7 +465,7 @@ proc wait_for_substring {path needle budget_seconds} {
 }
 
 # ... after login + ls + 5 s settle:
-wait_for_substring "$exp_folder/Boot.log" "savevm log 7" $BUDGET_CHECKPOINTING_S
+wait_for_substring "$exp_folder/Boot.log" "savevm completion line" $BUDGET_CHECKPOINTING_S
 exit 0
 ```
 
@@ -473,7 +473,7 @@ When `wait_for_substring` returns, the follower's per-node save is genuinely don
 
 ### Symmetric peer-kill is the safety net, not the primary sync
 
-`_kill_peer_qemus` (in [commands/executer.py](../../../commands/executer.py)) catches the case where one leaf hangs — within ~5 s of one bash exiting, the peer's QEMU is SIGKILL'd. **Don't rely on that for snapshot correctness.** It fires whether or not your per-node save finished. Use `savevm log 7` polling on the follower so each leaf exits cleanly on its own terms; let peer-kill remain the unused safety net.
+`_kill_peer_qemus` (in [commands/executer.py](../../../commands/executer.py)) catches the case where one leaf hangs — within ~5 s of one bash exiting, the peer's QEMU is SIGKILL'd. **Don't rely on that for snapshot correctness.** It fires whether or not your per-node save finished. Use the savevm completion line (`savevm <name>: complete`) polling on the follower so each leaf exits cleanly on its own terms; let peer-kill remain the unused safety net.
 
 ### Settle pauses between guest interactions: Tcl `sleep N`, NOT `send "sleep N\r"`
 
@@ -622,7 +622,7 @@ When a real-run boot/load is hung or just produced surprising output, read these
 Then cross-check the host:
 
 - `ps -ef | grep qemu-system | grep -v grep` — is QEMU still running? `<defunct>` means it exited but its parent (gdb) hasn't reaped — usually because the parent itself is suspended (e.g. you Ctrl+Z'd the run).
-- `ls -la /dev/shm/pdes*` — PDES rings still present? Stale rings from a previous crashed run will collide with a re-run; clean with `./clean_up.sh`.
+- `ls -la /dev/shm/pdes*` — PDES rings still present? The master removes stale rings when it starts; a leftover qemu of the crashed run must be killed by PID first.
 
 A specific common pattern: `qemu_serial.log` ends mid-OpenRC, `expect_log.txt` ends at the same point with no error, `Boot.err` is empty → the script is blocked in the login `expect` and just needs more time (or `$BUDGET_BOOT_LOGIN_S` is too tight). Don't read this as "stuck"; read it as "still booting."
 
@@ -693,7 +693,7 @@ seen_q=0; last=0; stall=0
 for i in $(seq 1 110); do
   q=$(docker exec <name> bash -lc "ps -eo comm 2>/dev/null | grep -c '[q]emu-system'"); q=$(echo "$q"|tr -dc 0-9); q=${q:-0}
   s1=$(stat -c%s "$N1" 2>/dev/null); s1=${s1:-0}
-  ok=$(grep -ac "<phase success marker, e.g. savevm log 7>" "$N1" 2>/dev/null)   # grep -c already prints 0 — do NOT add `|| echo 0` (it double-prints and breaks `[ ]`)
+  ok=$(grep -ac "<phase success marker, e.g. savevm completion line>" "$N1" 2>/dev/null)   # grep -c already prints 0 — do NOT add `|| echo 0` (it double-prints and breaks `[ ]`)
   bad=$(cat "$N0" "$N1" "$E0" "$E1" 2>/dev/null | grep -acE "ERROR:|Permission denied|Operation not permitted|not a TTY|spawn id exp5 not open|Killed")
   [ "$q" -gt 0 ] && seen_q=1
   if [ "$s1" -eq "$last" ]; then stall=$((stall+1)); else stall=0; fi; last=$s1

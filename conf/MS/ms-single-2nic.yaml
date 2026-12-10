@@ -2,7 +2,7 @@ extends: ms
 
 # Single-node MS whose guest has TWO PDES NICs wired to each other: NIC 0 <-> NIC 1 of this same node 0. The
 # client (hammar) and server (nginx) talk over the PDES wire instead of the guest loopback; see
-# expects/load_savevm_loaded_single_2nic.exp. Same image as `ms` (its booted/loaded tags are replaced).
+# expects/load_savevm_loaded_single_2nic.exp. Own copy of the `ms` disk (root-single-2nic.qcow2).
 # Rings: pdes_0n0_to_0n1 / pdes_0n1_to_0n0 (pdes_<node>n<nic>_to_<peer>n<peer_nic>).
 components:
   experiment_context:
@@ -16,7 +16,6 @@ components:
     pdes_nic_opts: ",ioeventfd=off,tx=timer,x-txtimer=0"
     # PDES's own per-link tx/rx accounting, one line per link at every savevm and at exit (zero cost when off).
     extra_qemu_args: "-trace enable=pdes_link_stats"
-    # fresh qemu + parallel-qemu builds (container_compiler output copied from qemu/build, parallel-qemu/build)
 
 # boot: high latency, no sync (the multi-node boot convention); no need for link statistics.
 boot:

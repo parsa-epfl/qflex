@@ -1,6 +1,6 @@
 ---
 name: run-in-dev-container
-description: Use this skill when the user asks the assistant to *actually* run a qflex command (or any bash) end-to-end inside the QFlex dev container — i.e. real QEMU / real Flexus, not the dry-run shape the test suite verifies. The pattern is: bring the dev container up once in background (`./dep start-docker --background`), `./dep exec --command "..."` for each command (no per-call container start), `./dep stop-docker` when done. Defaults the host mounting folder to `/mnt/sdc/data-caching-1c/` to match the user's standard workflow; that default is overridable per session. TRIGGER when the user says "actually run X", "run for real", "do a live run", "run this against real qemu", "use the dev container to …", or attaches output expectations that only a real run could satisfy. SKIP when dry-run output is enough (use the test suite + the `testing` skill instead) — real runs are slow (full QEMU boot is minutes), file-system-mutating, and require a working docker daemon + the prebuilt qflex image.
+description: Use this skill when the user asks the assistant to *actually* run a qflex command (or any bash) end-to-end inside the QFlex dev container — i.e. real QEMU / real Flexus, not the dry-run shape the test suite verifies. The pattern is: bring the dev container up once in background (`./dep start-docker --background`), `./dep exec --command "..."` for each command (no per-call container start), `./dep stop-docker` when done. The host mounting folder is the YAML's `working_folder` (`./dep start-docker -c <yaml>`) or `--mounting-folder <path>`. TRIGGER when the user says "actually run X", "run for real", "do a live run", "run this against real qemu", "use the dev container to …", or attaches output expectations that only a real run could satisfy. SKIP when dry-run output is enough (use the test suite + the `testing` skill instead) — real runs are slow (full QEMU boot is minutes), file-system-mutating, and require a working docker daemon + the prebuilt qflex image.
 ---
 
 # Running qflex commands for real, inside the dev container
@@ -92,7 +92,7 @@ If any of these fail, surface the failure to the user before going further.
 When output is large (full QEMU log, gdb backtraces), prefer redirecting inside the bash to a host-visible file — the mounting folder is bind-mounted, so paths under it are durable:
 
 ```bash
-./dep exec --command "./qflex boot -c tests/realrun/single.yaml > <mounting_folder>/boot.log 2>&1"
+./dep exec --command "./qflex boot -c tests/realrun/single.yaml > <working_folder>/boot.log 2>&1"
 ```
 
 Then `tail` the log from the host afterwards to summarize for the user.

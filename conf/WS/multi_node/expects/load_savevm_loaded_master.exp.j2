@@ -1,12 +1,12 @@
 #!/usr/bin/env expect
-# MULTI-NODE MASTER (node_number == 0) load template. Pairs with
-# boot/boot_savevm_booted_master.exp + boot/boot_savevm_booted_wait.exp on the
+# MULTI-NODE MASTER (node_number == 0) WS load. Pairs with
+# conf/WS/multi_node/expects/boot_savevm_booted.exp + boot_savevm_booted_wait.exp on the
 # boot side. The load phase has already done `loadvm booted`, so the guest is
 # back at the logged-in shell prompt — no re-login needed. Runs your INSERT
 # YOUR SETUP HERE block, then `savevm loaded` over the monitor for the init
 # phase to load from.
 #
-# Pair with conf/WS/expects/load_savevm_loaded_wait.exp on every non-master
+# Pair with conf/WS/multi_node/expects/load_savevm_loaded_wait.exp.j2 on every non-master
 # leaf. PDES `savevm` is a distributed snapshot — the master issues the
 # monitor command, every node serialises its own per-node qcow2 as part of
 # the drain. If the same script runs on both leaves, the drain is
@@ -17,7 +17,7 @@
 # room to settle and the follower's per-node `save_snapshot()` time to
 # finalise before `quit` tears down PDES. See the `expect-scripts` skill.
 #
-# For SINGLE-NODE setups, use load_savevm_loaded.exp instead.
+# For SINGLE-NODE setups, use conf/WS/single_node/expects/load_savevm_loaded_single.exp.j2 instead.
 #
 # === IN-IMAGE WORKLOAD SCRIPT REFERENCE — ./server.sh ========================
 # Captured from `cat ./server.sh` in the post-loadvm guest:
@@ -31,7 +31,7 @@
 #     cloudsuite/web-search:server 14g 1
 #
 # We rewrite this file in-guest before launching (heredoc further down) so
-# --cpuset-cpus=0-7 becomes --cpuset-cpus=0-0 — matches our -smp 1 guest. If
+# --cpuset-cpus=0-7 becomes the YAML's server_cores (templated below). If
 # you need to change anything about server.sh in this run, edit the heredoc
 # below — don't edit the in-image baked file (the change wouldn't survive a
 # fresh loadvm anyway, since the qcow2 owns the canonical copy).
@@ -117,7 +117,7 @@ proc quit_qemu {monitor_port} {
 # Poll a file for a literal substring with a wall-clock budget. min_count
 # lets a single Load.log host multiple savevm rounds — pass 2 on the second
 # call so we don't match the first savevm's still-present log 7. Used to
-# wait for per-node savevm to complete via qemu's `savevm log 7` printf
+# wait for per-node savevm to complete via qemu's savevm completion line
 # (last thing save_snapshot() emits before returning).
 proc wait_for_substring {path needle budget_seconds {min_count 1}} {
     set deadline [expr {[clock seconds] + $budget_seconds}]
@@ -175,7 +175,7 @@ expect {
 
 # TODO: replace this fixed 10 s wait with a sentinel-based handshake so the
 # two nodes coordinate on a "loaded" signal instead of guessing wall-clock.
-# Mirror the boot phase's `savevm log 7` pattern: each leaf touches a per-node
+# Mirror the boot phase's savevm completion line pattern: each leaf touches a per-node
 # "loaded" sentinel, peers wait_for_file each other's, then proceed.
 puts "master: post-loadvm settle — waiting 10 s host time before guest config..."
 sleep 10
@@ -205,7 +205,7 @@ expect {
 
 sleep 5
 
-# TEMP: configure 192.168.100.1/24 on the PDES NIC (eth0). su to root because
+# configure 192.168.100.1/24 on the PDES NIC (eth0). su to root because
 # `ip` requires privileges; alpine's su asks for username and password (both
 # empty here), so two trailing \r's cover both prompts. Drop back to qflex
 # with `su qflex` after. eth0 here = the virtio-net-pci PDES NIC at PCI addr
@@ -268,16 +268,21 @@ expect {
 
 sleep 5
 
-# TEMP: ping the peer to verify the PDES wire is up under sync=true.
+# ping the peer to verify the PDES wire is up under sync=true.
 # Match on the iputils/busybox summary line, NOT on the next prompt — proves
-# ping actually ran. 30 s host wall-clock budget; under PDES that's plenty for
+# ping actually ran. BUDGET_PING_S host wall-clock budget; under PDES that's plenty for
 # 10 packets at -i 0.001 to land + summary to print.
 send "ping 192.168.100.2 -i 0.001 -c 10\r"
 set timeout $BUDGET_PING_S
 expect {
     timeout { puts "ERROR: ping summary didn't arrive within ${BUDGET_PING_S}s"; quit_qemu $monitor_port; exit 1 }
     -re {(\d+) packets transmitted, (\d+)[ ,]} {
-        puts "master: ping summary -> $expect_out(1,string) transmitted, $expect_out(2,string) received"
+        set tx $expect_out(1,string); set rx $expect_out(2,string)
+        puts "master: ping summary -> $tx transmitted, $rx received"
+        if {$tx != $rx} {
+            puts "ERROR: ping drops detected (tx=$tx rx=$rx); aborting"
+            quit_qemu $monitor_port; exit 1
+        }
     }
 }
 # drain post-summary prompt so the next send isn't racing leftover bytes
@@ -289,7 +294,7 @@ expect {
 
 sleep 5
 
-# TEMP: rewrite the in-image ./server.sh in-place so --cpuset-cpus matches our
+# rewrite the in-image ./server.sh in-place so --cpuset-cpus matches our
 # -smp 1 guest. Image's baked server.sh asks for cpus 0-7; docker rejects it
 # because only CPU 0 is available. Single-quoted heredoc delimiter so $(pwd)
 # is preserved literal — gets expanded at runtime, not at write-time.
@@ -312,17 +317,12 @@ expect {
     -re {[\$#] +}
 }
 
-sleep 5
-send "cat ./server.sh\r"
-sleep 5
 
 
 # Background server.sh (output → /tmp/server.out), tail it for the init marker, then Ctrl-C the tail so
 # the shell returns while the server keeps running — so `loaded` lands at a shell prompt and we can run
 # monitoring (ss/netdev) later without killing the server. Mirrors the single-node load; the output is
 # still visible (via tail until the marker) and preserved in /tmp/server.out.
-# TODO: apply this same bg+tail+Ctrl-C pattern to the multi-node load scripts of the OTHER workloads
-# (WSV / MS / DS) so their `loaded` console also lands at a shell (don't touch their expects yet).
 # `touch` the file on the same line as the launch so `tail -f` can't race the backgrounded child's
 # redirect (the multi-node tail-before-file failure). No `docker info` probe — docker is already up,
 # and probing it here was observed to wedge the single-vCPU guest console.
@@ -375,9 +375,9 @@ expect {
 # redirect, vs the monitor chardev). Wait explicitly for log 7 to land in
 # Load.log so we're certain the per-node save finalised before we touch the
 # sentinel.
-puts "master: savevm command returned; polling Load.log for 'savevm log 7'..."
-wait_for_substring "$exp_folder/Load.log" "= savevm log 7 =" $BUDGET_CHECKPOINTING_S
-puts "master: saw 'savevm log 7' — distributed savevm-loaded-server finalised."
+puts "master: savevm command returned; polling Load.log for the savevm completion line..."
+wait_for_substring "$exp_folder/Load.log" "savevm loaded-server: complete" $BUDGET_CHECKPOINTING_S
+puts "master: saw the savevm completion line — distributed savevm-loaded-server finalised."
 
 # Write the first load-phase sentinel: "master finished savevm loaded-server".
 # Follower's wait_for_file will pick this up and launch ./client.sh.
@@ -411,9 +411,9 @@ expect {
 
 # Confirm the SECOND log 7 — Load.log already contains the first one from
 # `savevm loaded-server`, so we wait for count >= 2.
-puts "master: savevm loaded returned; polling Load.log for second 'savevm log 7'..."
-wait_for_substring "$exp_folder/Load.log" "= savevm log 7 =" $BUDGET_CHECKPOINTING_S 2
-puts "master: saw second 'savevm log 7' — savevm-loaded finalised."
+puts "master: savevm loaded returned; polling Load.log for second the savevm completion line..."
+wait_for_substring "$exp_folder/Load.log" "savevm loaded: complete" $BUDGET_CHECKPOINTING_S
+puts "master: saw second the savevm completion line — savevm-loaded finalised."
 
 # 10 s host settle, then write the final sentinel.
 sleep 10

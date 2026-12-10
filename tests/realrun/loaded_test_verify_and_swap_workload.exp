@@ -48,7 +48,7 @@
 #      loaded-test` — workload is captured INTO the snapshot exactly as it
 #      is, still running. Wait for the follower's
 #      `node<N>_load_savevm_done.flag`, then `quit`.
-#       **Follower**: poll own Load.log for `savevm log 7` (the per-node
+#       **Follower**: poll own Load.log for the savevm completion line (the per-node
 #      savevm completion signal), touch
 #      `node<N>_load_savevm_done.flag`, then quit_qemu.
 # =================================================================================
@@ -144,7 +144,7 @@ proc wait_for_file {path budget_seconds} {
 }
 
 # Wait until $needle appears in $path. Used by the follower to detect that its
-# own per-node savevm has finalised (qemu prints `savevm log 7` from
+# own per-node savevm has finalised (qemu prints the savevm completion line from
 # save_snapshot()).
 proc wait_for_substring {path needle budget_seconds} {
     set deadline [expr {[clock seconds] + $budget_seconds}]
@@ -465,9 +465,9 @@ if {$node_number == 0} {
     exit 0
 } else {
     # Follower: master's savevm fires PDES drain → our qemu does its per-node
-    # savevm too; `savevm log 7` in our Load.log is the completion signal.
-    wait_for_substring $my_load_log "savevm log 7" $BUDGET_CHECKPOINTING_S
-    puts "saw 'savevm log 7' in $my_load_log; per-node savevm completed"
+    # savevm too; the savevm completion line in our Load.log is the completion signal.
+    wait_for_substring $my_load_log "savevm loaded-test: complete" $BUDGET_CHECKPOINTING_S
+    puts "saw the savevm completion line in $my_load_log; per-node savevm completed"
 
     if {[catch {set f [open $my_savevm_done_flag w]; close $f} err]} {
         puts "WARN: could not write $my_savevm_done_flag: $err"

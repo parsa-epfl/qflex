@@ -216,7 +216,7 @@ Multi-node test YAMLs run a leaf per node in parallel. If one node finishes (cle
 - **Executor `_kill_peer_qemus` (in [commands/executer.py](../../../commands/executer.py))** — symmetric: every leaf, on bash exit, `pkill -9 -f shm-send=/pdes_<neighbor>_to_<my>[part_<P>_][idx_<I>_]` for each of its neighbors. Match scope is per (peer, partition, idx) so concurrent unrelated experiments are unaffected. A `<basename>.killed_by_peer` sentinel is touched so the parent `_execute_group` doesn't treat the SIGKILL'd peer's non-zero rc as a real failure.
 - **Expect-script side** — every error branch must call `quit_qemu` before `exit 1`, and `quit_qemu` must short-circuit if the monitor is already gone (`catch {connect_telnet …}; return`). With those two in place, whichever leaf exits first drags the other down within ~5s.
 
-**Peer-kill is the safety net, not the primary sync.** It fires whether or not your per-node savevm has finalised. For a multi-node `boot` that ends in `savevm`, the master implicitly sees its own `save_snapshot()` complete via the `(qemu) ` prompt returning, but the follower has no such signal — relying on `expect eof` (which fires when peer-kill closes the follower's serial telnet) is timing-dependent and can SIGKILL the follower mid-finalise → corrupt qcow2. The deterministic completion marker is the literal string `savevm log 7` (the last `printf` inside `migration/savevm.c`'s `save_snapshot()`). Have the follower poll its own `Boot.log` for that needle via the `wait_for_substring` proc; let peer-kill stay an unused safety net. See the `expect-scripts` skill for the script-side pattern.
+**Peer-kill is the safety net, not the primary sync.** It fires whether or not your per-node savevm has finalised. For a multi-node `boot` that ends in `savevm`, the master implicitly sees its own `save_snapshot()` complete via the `(qemu) ` prompt returning, but the follower has no such signal — relying on `expect eof` (which fires when peer-kill closes the follower's serial telnet) is timing-dependent and can SIGKILL the follower mid-finalise → corrupt qcow2. The deterministic completion marker is the literal string the savevm completion line (`savevm <name>: complete`) (the last `printf` inside `migration/savevm.c`'s `save_snapshot()`). Have the follower poll its own `Boot.log` for that needle via the `wait_for_substring` proc; let peer-kill stay an unused safety net. See the `expect-scripts` skill for the script-side pattern.
 
 Test fixture-wise, [tests/conftest.py](../../../tests/conftest.py)'s `dev_container` does not sweep the host: the container shares the host PID namespace and a host-level `pkill` would hit the user's parallel manual runs. Leftover qemus of a crashed test are killed by PID.
 
@@ -256,10 +256,10 @@ For a pass case the test is short (~1-2 minutes); for a stuck case it can sit fo
    ```
 
 2. While the test runs, between iterations of waiting, periodically `Read` the existing log files in the experiment folder — they're being written *as the test runs*, no need to add new redirects:
-   - `<mounting_folder>/experiments/<sub>/Load.log` / `Boot.log` (qemu+gdb stdout)
-   - `<mounting_folder>/experiments/<sub>/Load.err` / `Boot.err` (qemu+gdb stderr — segfaults land here)
-   - `<mounting_folder>/experiments/<sub>/expect_log.txt` (full bidirectional dialogue with telnet)
-   - `<mounting_folder>/experiments/<sub>/ls_after_*.txt` (the captures the test asserts on)
+   - `<working_folder>/experiments/<sub>/Load.log` / `Boot.log` (qemu+gdb stdout)
+   - `<working_folder>/experiments/<sub>/Load.err` / `Boot.err` (qemu+gdb stderr — segfaults land here)
+   - `<working_folder>/experiments/<sub>/expect_log.txt` (full bidirectional dialogue with telnet)
+   - `<working_folder>/experiments/<sub>/ls_after_*.txt` (the captures the test asserts on)
 
 3. Cross-check `ps -ef | grep qemu-system | grep -v grep` and `ls /dev/shm/pdes*`. If the captures are written, qemu is still chewing CPU, and the expect logs show no progress — that's stuck. Diagnose immediately rather than waiting another 30 minutes.
 
@@ -308,7 +308,7 @@ Same rule applies to dry-run tests — when you want to assert on a sentinel fil
 
 `make test` returning rc 0 is a *necessary* but not *sufficient* signal — the python assertions only check what they were written to check. After it passes, walk the experiment-folder log files yourself, looking for things pytest doesn't.
 
-**How to find the experiment folder(s):** use `./qflex get-experiment-folder -c <yaml>` rather than hand-deriving `<mounting>/experiments/<sub>/`. The command runs the YAML through the same loader (extends → phase overlay → `_base_:`), pure-path-computes the group's folder followed by each sub-experiment's per-node folder, and prints them one per line. Filter to just the paths with `| grep '^/'` (the factory emits some `Node X has neighbors:` debug lines on the same stdout). Pipe into the smell-test loop instead of hard-coding `qflex_test_multi-node-0` etc. — that way the command stays correct as YAMLs change. For YAMLs with `keep_experiment_unique: true`, the printed path includes a fresh timestamp and won't match the run that just finished — for those, glob `<base>-*/` and pick the most recent.
+**How to find the experiment folder(s):** use `./qflex get-experiment-folder -c <yaml>` rather than hand-deriving `<mounting>/experiments/<sub>/`. The command runs the YAML through the same loader (extends → phase overlay → `_base_:`), pure-path-computes the group's folder followed by each sub-experiment's per-node folder, and prints them one per line. Pipe into the smell-test loop instead of hard-coding `qflex_test_multi-node-0` etc. — that way the command stays correct as YAMLs change.
 
 **Coverage**: every phase that the test suite actually ran in this invocation. For the chained pipeline that's `Boot → Load → InitWarm → FunctionalWarming → Partition → RunPartition → RunSinglePartition → RunIdx → Result`. Each phase writes its own logs under `<mounting>/experiments/<sub>/`:
 
@@ -330,7 +330,7 @@ For very large logs (>~50 KB), `head -200` + `tail -200` is enough to show the p
 - `Warning:` / `WARN` / `warning:` lines that look like they should have been errors (especially in `*.err`).
 - `failed to`, `could not`, `unable to`, `error:` substrings that the test ignored because `rc == 0`.
 - Empty or near-empty log files where the phase should have produced content (e.g. `Boot.log` < 1 KB after a successful boot is suspicious).
-- Truncated tail (last bytes don't include the phase's natural end marker — `savevm log 7` for Path A snapshots, `Generate N snapshots. Quit.` for FW, etc.). For multi-node savevm specifically: `savevm log 7` should appear in **every** node's `Boot.log` if the master issued `savevm`. Master-only is fine; follower-missing means the follower's per-node save was killed before finalising (often `_kill_peer_qemus` racing the follower) → that node's qcow2 won't have a usable snapshot.
+- Truncated tail (last bytes don't include the phase's natural end marker — the savevm completion line (`savevm <name>: complete`) for Path A snapshots, `Generate N snapshots. Quit.` for FW, etc.). For multi-node savevm specifically: the savevm completion line (`savevm <name>: complete`) should appear in **every** node's `Boot.log` if the master issued `savevm`. Master-only is fine; follower-missing means the follower's per-node save was killed before finalising (often `_kill_peer_qemus` racing the follower) → that node's qcow2 won't have a usable snapshot.
 - Workload-side logs (`/tmp/corruption.log` exfiltrated as `corruption_log_pre_savevm.txt`, `workload_state.txt` rcs) showing irregularities the test's parsing didn't catch.
 - PDES-side anomalies in qemu's stdout: `inflight messages` count > 0 at savevm time when the test expects 0, late `Connection closed` after the test's real work completed but before the script's `quit`, etc.
 

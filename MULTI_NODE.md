@@ -42,22 +42,25 @@ Per link, two unidirectional rings (send + receive). Names come from `get_shm_na
 pdes_<from>_to_<to>[partition_<P>][idx_<I>_]
 ```
 
-The `partition_<P>` and `idx_<I>` suffixes appear when running parallelised partitions of the timing phase — they keep concurrent sampling-unit runs from clobbering each other's rings. After a crash, [clean_up.sh](clean_up.sh) wipes `/dev/shm/pdes*` and kills lingering qemu processes. Use it before retrying.
+The `partition_<P>` and `idx_<I>` suffixes appear when running parallelised partitions of the timing phase — they keep concurrent sampling-unit runs from clobbering each other's rings. After a crash, kill the experiment's leftover qemu processes by PID before retrying; the master wipes stale rings when it starts.
 
 ## Wire format
 
 [qemu-pdes/include/net/pdes-communicator.h](qemu-pdes/include/net/pdes-communicator.h):
 
 ```c
-#define MAX_MSG_SIZE 2048
+#define MAX_MSG_SIZE 65536
 #define RING_SIZE    8192
 
-#define MSG_TYPE_NORMAL          0
-#define MSG_TYPE_SYNC            1
-#define DRAIN_START              3
-#define DRAIN_END                4
-#define CHECKPOINT_INIT_STEP     5
-#define END_OF_EMULATION         6
+#define MSG_TYPE_NORMAL 0        /* a guest packet */
+#define MSG_TYPE_SYNC   1        /* the quantum barrier message; all coordination rides it as CTRL_* bits */
+
+#define CTRL_CKP_REQUEST  0x01   /* master->peer: checkpoint at this sync's round (format+name follow) */
+#define CTRL_CKP_INIT     0x02   /* peer->master: warmed and ready to checkpoint */
+#define CTRL_READY        0x04   /* peer->master: this node's Flexus is ready to stop */
+#define CTRL_CLEANUP      0x08   /* master->peer: everyone is ready, terminate */
+#define CTRL_CKP_FINAL    0x10   /* master->peer: last FW snapshot; exit after writing it */
+#define CTRL_CKP_DONE     0x20   /* peer->master: my coordinated checkpoint is on disk */
 
 typedef struct {
     uint64_t ts_ns;          /* virtual-time timestamp */
@@ -67,7 +70,7 @@ typedef struct {
 } Message;
 ```
 
-Ring depth = 8192 entries, max payload = 2048 bytes. `ts_ns` is in **virtual time** (ns) — that's what makes this discrete-event simulation rather than wall-clock messaging.
+Ring depth = 8192 entries, max payload = 64 KiB (so each ring is 512 MiB of `/dev/shm`, two per link). `ts_ns` is in **virtual time** (ns) — that's what makes this discrete-event simulation rather than wall-clock messaging.
 
 ## Engine + WWT (Wisconsin Wind Tunnel)
 
@@ -133,9 +136,9 @@ Same code path, same source files, in both QEMU forks.
 [qemu-pdes/net/pdes-checkpoint.c](qemu-pdes/net/pdes-checkpoint.c) and [qemu-pdes/include/net/pdes-checkpoint.h](qemu-pdes/include/net/pdes-checkpoint.h):
 
 - Every send schedules a delivery via `pdes_inflight_add`; every successful deliver removes it.
-- On `savevm`, the engine drains across all nodes (`DRAIN_START` / `DRAIN_END` messages), serialises the in-flight array to JSON, and persists the per-node CPU+memory state separately via [timing-qemu/middleware/snapvm-external/](timing-qemu/middleware/snapvm-external/).
+- On `savevm`, the master arms the checkpoint and announces it on its next SYNC (`CTRL_CKP_REQUEST` with the round, format and name); every node saves at that quantum round, serialises its in-flight messages to JSON, persists its CPU+memory state via [timing-qemu/middleware/snapvm-external/](timing-qemu/middleware/snapvm-external/) and reports `CTRL_CKP_DONE` back to the master.
 - On `loadvm`, `pdes_inflight_restore_and_schedule` reschedules the previously in-flight messages so the run resumes in a coherent state.
-- `END_OF_EMULATION` is the corresponding clean-shutdown protocol — nodes notify each other before exiting.
+- Exit is coordinated the same way: each node announces `CTRL_READY` (timing) or `CTRL_CKP_DONE` after the final FW snapshot (`CTRL_CKP_FINAL`), and the master broadcasts `CTRL_CLEANUP` once everyone is ready.
 
 The checkpoint takes effect at **a quantum-aligned virtual time** — see next section.
 
@@ -187,7 +190,7 @@ See [tests/realrun/multi.yaml](tests/realrun/multi.yaml) for the canonical YAML,
 - **`sync` is a bool in `nics`;** only the deprecated `syncs_list` spelling takes `'true'` / `'false'` strings.
 - **MAC addresses are derived from `node_number`.** `setup_nic_args()` in [commands/config.py](commands/config.py): `mac=52:54:00:aa:bb:<node_number*10 + i>` — guarantees uniqueness across nodes for up to 10 NICs per node.
 - **Telnet monitor port:** if `use_telnet_monitor` is on, the port defaults to `55558 + node_number` so multiple nodes don't collide. For Path A (interaction_script on boot/load), a separate **serial** telnet port defaults to `55600 + node_number` — see the `boot-load-interactive` skill for the rationale (monitor-on-telnet for savevm; serial-on-telnet for the guest console; never multiplexed via Ctrl-A C when an `expect` script is in the loop).
-- **`savevm` over the monitor is master-only under multi-node.** PDES `savevm` triggers a `DRAIN_START` / `DRAIN_END` coordination across every node and persists per-node CPU+memory state as part of the distributed snapshot. Node 0 sends the command; non-master nodes use a *different* `interaction_script` whose job is to keep their QEMU alive (so they can participate in the drain) until the master finishes — typically by polling a sentinel file the master writes after `savevm` returns. Wiring the same `interaction_script` to every leaf when a snapshot is involved is a bug. See the MS boot pair for the canonical split ([conf/MS/expects/boot_savevm_booted_master.exp](conf/MS/expects/boot_savevm_booted_master.exp) for node 0, [conf/MS/expects/boot_savevm_booted_wait.exp](conf/MS/expects/boot_savevm_booted_wait.exp) for the rest) and the `boot-load-interactive` skill for more.
+- **`savevm` over the monitor is master-only under multi-node.** PDES `savevm` is announced on the master's next SYNC (`CTRL_CKP_REQUEST`) and every node saves its CPU+memory state at that quantum round as part of the distributed snapshot. Node 0 sends the command; non-master nodes use a *different* `interaction_script` whose job is to keep their QEMU alive (so they can participate in the drain) until the master finishes — typically by polling a sentinel file the master writes after `savevm` returns. Wiring the same `interaction_script` to every leaf when a snapshot is involved is a bug. See the MS boot pair for the canonical split ([conf/MS/expects/boot_savevm_booted_master.exp](conf/MS/expects/boot_savevm_booted_master.exp) for node 0, [conf/MS/expects/boot_savevm_booted_wait.exp](conf/MS/expects/boot_savevm_booted_wait.exp) for the rest) and the `boot-load-interactive` skill for more.
 
 ## See also
 

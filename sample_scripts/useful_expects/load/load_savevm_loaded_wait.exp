@@ -4,7 +4,7 @@
 # done `loadvm booted`, so the guest is back at the logged-in shell prompt —
 # no re-login needed. Runs your INSERT YOUR SETUP HERE block, then waits for
 # THIS node's per-node `save_snapshot()` to finalise (by polling this node's
-# own Load.log for `savevm log 7` — the last printf inside migration/savevm.c's
+# own Load.log for the savevm completion line — the last printf inside migration/savevm.c's
 # save_snapshot).
 #
 # DOES NOT issue `savevm` over the monitor. PDES `savevm` is master-only — the
@@ -12,11 +12,11 @@
 # writes every node's per-node qcow2; we just have to stay alive long enough
 # for our end of the drain to finalise.
 #
-# Why poll for `savevm log 7` and not just `expect eof`:
+# Why poll for the savevm completion line and not just `expect eof`:
 #   `expect eof` reactively waits for the executor's `_kill_peer_qemus` to
 #   SIGKILL our QEMU after master's `quit` — that's timing-dependent and can
 #   land *before* our per-node save has finalised, leaving our qcow2 with no
-#   `loaded` snapshot. The `savevm log 7` marker is the deterministic signal
+#   `loaded` snapshot. The savevm completion line marker is the deterministic signal
 #   that our local save_snapshot returned. Peer-kill remains the safety net.
 #
 # Note the path target: `$exp_folder/Load.log` — load-phase qemu stdout lands
@@ -90,7 +90,7 @@ proc quit_qemu {monitor_port} {
 
 # Poll a file for a literal substring with a wall-clock budget. Used to wait
 # for our own per-node savevm to complete by tailing the bash-redirected
-# Load.log for qemu's `savevm log 7` printf — that's the last thing
+# Load.log for qemu's savevm completion line — that's the last thing
 # save_snapshot() emits before returning, so seeing it means save finished.
 proc wait_for_substring {path needle budget_seconds} {
     set deadline [expr {[clock seconds] + $budget_seconds}]
@@ -122,7 +122,7 @@ expect {
 
 # TODO: replace this fixed 10 s wait with a sentinel-based handshake so the
 # two nodes coordinate on a "loaded" signal instead of guessing wall-clock.
-# Mirror the boot phase's `savevm log 7` pattern: each leaf touches a per-node
+# Mirror the boot phase's savevm completion line pattern: each leaf touches a per-node
 # "loaded" sentinel, peers wait_for_file each other's, then proceed.
 puts "follower: post-loadvm settle — waiting 10 s host time before guest config..."
 sleep 10
@@ -152,10 +152,10 @@ sleep 5
 
 # Bring up the PDES NIC for the simulation phases. eth0 here = the
 # virtio-net-pci PDES NIC at PCI addr 0x10. The MAC mirrors qflex's per-node
-# default (see commands/config.py:373: mac=52:54:00:aa:bb:<node*10+i>); for
+# default (see setup_nic_args in commands/config.py: mac=52:54:00:aa:bb:<node*10+i>); for
 # node 1 with neighbour index 0 that's 52:54:00:aa:bb:0a. The IP convention
 # 192.168.100.1 / .2 is what the project's reference tests use. Customise to
-# match your YAML if you've changed `pdes_net_devs` ordering or assigned MACs
+# match your YAML if you've changed the `nics` ordering or assigned MACs
 # manually.
 #
 # `su` + empty creds: drive both prompts (Login: / Password:) via expect's
@@ -209,12 +209,12 @@ sleep 5
 # --- 2. Wait for our OWN per-node savevm to finalise -------------------------
 #
 # Master initiated `savevm loaded`; the PDES drain dispatched a per-node savevm
-# to us as well. `savevm log 7` is the last printf inside save_snapshot() (see
+# to us as well. the savevm completion line is the last printf inside save_snapshot() (see
 # migration/savevm.c) — it's the deterministic signal that our local savevm
 # finalised. Tail Load.log (qemu's stdout via the bash redirect) for that
 # marker.
 
-puts "follower: ls done; waiting for our own 'savevm log 7' in Load.log..."
-wait_for_substring "$exp_folder/Load.log" "savevm log 7" $BUDGET_CHECKPOINTING_S
-puts "follower: saw 'savevm log 7' — per-node savevm complete; exiting."
+puts "follower: ls done; waiting for our own savevm completion line in Load.log..."
+wait_for_substring "$exp_folder/Load.log" "savevm loaded: complete" $BUDGET_CHECKPOINTING_S
+puts "follower: saw the savevm completion line — per-node savevm complete; exiting."
 exit 0

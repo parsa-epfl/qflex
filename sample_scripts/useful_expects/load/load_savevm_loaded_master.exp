@@ -41,6 +41,18 @@ set exp_folder   $env(EXP_FOLDER)
 catch {file mkdir $exp_folder}
 log_file -noappend "$exp_folder/expect_log.txt"
 
+proc wait_for_substring {path needle budget_seconds} {
+    set deadline [expr {[clock seconds] + $budget_seconds}]
+    while {[clock seconds] < $deadline} {
+        if {[file exists $path]} {
+            set fh [open $path r]; set content [read $fh]; close $fh
+            if {[string first $needle $content] >= 0} { return }
+        }
+        sleep 2
+    }
+    error "wait_for_substring: $needle never appeared in $path within ${budget_seconds}s"
+}
+
 proc connect_telnet {host port {budget_seconds 5}} {
     global timeout
     set saved_timeout $timeout
@@ -100,7 +112,7 @@ expect {
 
 # TODO: replace this fixed 10 s wait with a sentinel-based handshake so the
 # two nodes coordinate on a "loaded" signal instead of guessing wall-clock.
-# Mirror the boot phase's `savevm log 7` pattern: each leaf touches a per-node
+# Mirror the boot phase's savevm completion line pattern: each leaf touches a per-node
 # "loaded" sentinel, peers wait_for_file each other's, then proceed.
 puts "master: post-loadvm settle — waiting 10 s host time before guest config..."
 sleep 10
@@ -132,10 +144,10 @@ sleep 5
 
 # Bring up the PDES NIC for the simulation phases. eth0 here = the
 # virtio-net-pci PDES NIC at PCI addr 0x10. The MAC mirrors qflex's per-node
-# default (see commands/config.py:373: mac=52:54:00:aa:bb:<node*10+i>); for
+# default (see setup_nic_args in commands/config.py: mac=52:54:00:aa:bb:<node*10+i>); for
 # node 0 with neighbour index 0 that's 52:54:00:aa:bb:00. The IP convention
 # 192.168.100.1 / .2 is what the project's reference tests use. Customise to
-# match your YAML if you've changed `pdes_net_devs` ordering or assigned MACs
+# match your YAML if you've changed the `nics` ordering or assigned MACs
 # manually.
 #
 # `su` + empty creds: drive both prompts (Login: / Password:) via expect's
@@ -217,8 +229,8 @@ expect {
     timeout { puts "ERROR: savevm didn't return"; exit 1 }
     "(qemu) "
 }
-
-sleep 5
+# Under PDES the prompt returns before the deferred checkpoint lands: quit only once it is on disk.
+wait_for_substring "$exp_folder/Load.log" "savevm loaded: complete" $BUDGET_CHECKPOINTING_S
 
 send "quit\r"
 catch {expect eof}

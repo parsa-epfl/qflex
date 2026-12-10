@@ -55,22 +55,13 @@ load:
 
 
 initialize:
-  components:
-    experiment_context_node_0:
-      loadvm_name: loaded
-    experiment_context_node_1:
-      loadvm_name: loaded
+  _leaf_defaults:
+    loadvm_name: loaded
 
 
-# TODO see if you have to pass in sample size 3 times or not
 fw:
-  components:
-    experiment_context:
-      loadvm_name: init_warmed
-    experiment_context_node_0:
-      loadvm_name: init_warmed
-    experiment_context_node_1:
-      loadvm_name: init_warmed
+  _leaf_defaults:
+    loadvm_name: init_warmed
 
 
 

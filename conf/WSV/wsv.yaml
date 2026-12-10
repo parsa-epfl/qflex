@@ -13,8 +13,6 @@ components:
     memory_gb: 64
 
 
-# epoch_0
-# base
 boot:
   components:
     experiment_context:
@@ -32,7 +30,6 @@ initialize:
       loadvm_name: loaded
 
 
-# TODO see if you have to pass in sample size 3 times or not
 fw:
   components:
     experiment_context:

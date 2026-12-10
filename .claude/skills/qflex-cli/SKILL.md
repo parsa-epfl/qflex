@@ -106,7 +106,7 @@ Same YAML drives `./qflex fw`, `./qflex partition`, `./qflex run-idx` — each p
 
 1. Reads `inspect.signature(target).parameters`.
 2. For each parameter, builds a synthetic Typer param. The annotation is widened to `Annotated[Optional[T], typer.Option(help=..., show_default=False)]` and the default is set to `None` — **regardless** of whether the factory's param was required or had a default. The factory's actual default (if any) is preserved separately by being formatted into the help text as `[factory default: X]`.
-3. **List-typed factory params** (`List[T]` / `Optional[List[T]]`) get special handling: the CLI-facing type becomes `Optional[str]` (so users pass `--neighbor-node-list "1,2,3"`, not multi-flag repetition), `(comma-separated)` is appended to the help text, and a per-param converter `str -> [T(part) for part in s.split(",")]` is registered for call time. Click natively treats typed lists as `multiple=True`, which is the wrong UX here. See `_cli_type_and_converter` in [config_wrapper.py](../../../typer_inputs/config_wrapper.py).
+3. **List-typed factory params** (`List[T]` / `Optional[List[T]]`) get special handling: the CLI-facing type becomes `Optional[str]` (so users pass `--compare-baselines a.yaml,b.yaml`, not multi-flag repetition), `(comma-separated)` is appended to the help text, and a per-param converter `str -> [T(part) for part in s.split(",")]` is registered for call time. Click natively treats typed lists as `multiple=True`, which is the wrong UX here. See `_cli_type_and_converter` in [config_wrapper.py](../../../typer_inputs/config_wrapper.py).
 4. Prepends one synthetic param: `--config / -c` (`Optional[str] = None`).
 5. Splices the resulting parameter list into the wrapped Typer command's signature, in addition to whatever per-command flags the command body declares.
 
@@ -115,7 +115,7 @@ The `Optional[T] = None` widening is the trick that lets the wrapper distinguish
 ### Call time
 
 1. Resolve `config_path = kwargs.pop("config", None) or os.environ.get("QFLEX_CONFIG")`. Flag wins over env via short-circuit OR.
-2. Harvest per-field kwargs into a `cli_overrides` dict. For each field: drop if `None`; if a converter was registered, run it (string → list of typed elements); drop if the result is an empty list/tuple. So `--neighbor-node-list ""` collapses to "not passed", same as omitting the flag.
+2. Harvest per-field kwargs into a `cli_overrides` dict. For each field: drop if `None`; if a converter was registered, run it (string → list of typed elements); drop if the result is an empty list/tuple. So `--compare-baselines ""` collapses to "not passed", same as omitting the flag.
 3. **Unified required-field check**: lazy-import `load_config` from `dep_injection.config_loader`; if `config_path`, load the YAML with `cmd_name=func.__name__` so the phase overlay applies, plus `_base_:` is resolved — then collect `components.<name>` keys plus any `_deps_` entries from the FULLY RESOLVED group component. Union with `cli_overrides.keys()`, subtract from the factory's required-param set. Any leftover → `typer.BadParameter` with a path-specific hint. This is the **only** missing-field check; it covers pure-CLI, pure-YAML, and YAML+CLI mixes alike, and reflects whatever the phase overlay added via `_leaf_defaults`.
 4. Branch:
    - **YAML path** (`config_path` truthy): import `dep_injection.builder.build_experiment_context` lazily (so host envs without `injector`/`omegaconf` can still load `qflex` for `--help` and `mkdocs-click`); call it with `cmd_name=func.__name__` and `component_overrides={name: cli_overrides}` (or `None` if no CLI flags). The builder re-runs the same load (extends → phase overlay → `_base_:`) before the DI graph binds.
@@ -160,12 +160,11 @@ For **list-typed** fields (`List[int]`, `List[str]`, `Optional[List[float]]`, �
 
 ```sh
 ./qflex get-experiment-folder -c tests/realrun/dc-multi.yaml | grep '^/'
-# <mounting_folder>/experiments/qflex_test_multi
-# <mounting_folder>/experiments/qflex_test_multi-node-0
-# <mounting_folder>/experiments/qflex_test_multi-node-1
+# <working_folder>/experiments/qflex_test_multi
+# <working_folder>/experiments/qflex_test_multi-node-0
+# <working_folder>/experiments/qflex_test_multi-node-1
 ```
 
-The `grep '^/'` filter drops the factory's `Node X has neighbors:` debug lines that share stdout. For YAMLs with `keep_experiment_unique: true`, the printed path includes a fresh timestamp and won't match the run that already finished — for those, glob `<base>-*/` and pick the latest mtime.
 
 ## Key files
 

@@ -32,7 +32,6 @@ initialize:
       loadvm_name: loaded
 
 
-# TODO see if you have to pass in sample size 3 times or not
 fw:
   components:
     experiment_context:

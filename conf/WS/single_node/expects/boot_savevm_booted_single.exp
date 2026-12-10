@@ -4,12 +4,12 @@
 #
 # Wire into a YAML's `boot:` section per leaf, e.g.:
 #   experiment_context:
-#     interaction_script: /home/dev/qflex/conf/WS/expects/boot_savevm_booted_single.exp
+#     interaction_script: /home/dev/qflex/conf/WS/single_node/expects/boot_savevm_booted_single.exp
 #
 # For MULTI-NODE setups, use the master/wait pair instead (savevm is
 # master-only on multi-node):
-#   master leaf  -> conf/WS/expects/boot_savevm_booted.exp
-#   follower(s)  -> conf/WS/expects/boot_savevm_booted_wait.exp
+#   master leaf  -> conf/WS/multi_node/expects/boot_savevm_booted.exp
+#   follower(s)  -> conf/WS/multi_node/expects/boot_savevm_booted_wait.exp
 
 set timeout 900
 
@@ -135,7 +135,7 @@ expect {
 }
 
 # Under PDES the prompt returns before the checkpoint (deferred to the next quantum round): quit only once it is on disk.
-wait_for_substring "$exp_folder/Boot.log" "savevm log 7" $BUDGET_CHECKPOINTING_S
+wait_for_substring "$exp_folder/Boot.log" "savevm booted: complete" $BUDGET_CHECKPOINTING_S
 send "quit\r"
 catch {expect eof}
 exit 0

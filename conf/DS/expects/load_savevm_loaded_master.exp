@@ -1,8 +1,8 @@
 #!/usr/bin/env expect
 # MULTI-NODE MASTER (node_number == 0) DS load. Loads from `booted`, brings up
 # the PDES NIC (eth0 = 192.168.100.1), ping-verifies the wire to the follower,
-# then runs the Cassandra server foreground on the serial (live output, no tmux)
-# via the stock ./run_server.sh + ./docker-entrypoint.py (plain). Signals the
+# then runs the Cassandra server as a backgrounded job whose log is tailed on the
+# serial, via the stock ./run_server.sh + ./docker-entrypoint.py (plain). Signals the
 # follower, waits for the follower's YCSB load to start running, then
 # `savevm loaded`.
 #
@@ -11,9 +11,10 @@
 # Only the client side differs from single-node — the follower's warmup/load
 # target 192.168.100.1 (the master's wire IP) instead of 127.0.0.1.
 #
+# The workload containers' images are already in the qcow2; nothing is pulled from a registry.
 # Pair with conf/DS/expects/load_savevm_loaded_wait.exp on the follower. PDES
 # `savevm` is a distributed snapshot — only the master issues it; the follower
-# just polls its own Load.log for `savevm log 7`.
+# just polls its own Load.log for the savevm completion line.
 
 set timeout 900
 
@@ -290,9 +291,9 @@ expect {
     "(qemu) "
 }
 
-puts "master: savevm returned; polling Load.log for 'savevm log 7'..."
-wait_for_substring "$exp_folder/Load.log" "savevm log 7" $BUDGET_CHECKPOINTING_S
-puts "master: saw 'savevm log 7' — savevm-loaded finalised. Sleeping 60s..."
+puts "master: savevm returned; polling Load.log for the savevm completion line..."
+wait_for_substring "$exp_folder/Load.log" "savevm loaded: complete" $BUDGET_CHECKPOINTING_S
+puts "master: saw the savevm completion line — savevm-loaded finalised. Sleeping 60s..."
 sleep 60
 
 send "quit\r"

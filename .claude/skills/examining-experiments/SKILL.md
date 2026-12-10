@@ -158,7 +158,7 @@ Rules of thumb:
 `grep` each phase's `*.log`/`*.err` + `expect_log.txt` + `qemu_serial.log`:
 - **Real problems:** `out of memory|oom-kill|cannot allocate` (guest OOM), `segfault|Aborted|core
   dumped`, `Unable to set parameter|no parameter named` (a flexus.set silently defaulted — the
-  EstimatedIPC class), missing end markers (`savevm log 7`, `Generate N snapshots`), empty
+  EstimatedIPC class), missing end markers (the savevm completion line (`savevm <name>: complete`), `Generate N snapshots`), empty
   where-it-shouldn't-be files.
 - **Benign noise (do NOT raise as failures):** Solr/ZooKeeper startup transients (`Connection
   refused`/`SessionExpired` during cloud bring-up), logger *class-name* dumps in a JSON stack-trace

@@ -9,10 +9,8 @@ For the cross-cutting topology overview (PDES rings, WWT quanta, virtual-time so
 per-node shm naming, distributed-snapshot intent, per-submodule roles) read
 [../../../MULTI_NODE.md](../../../MULTI_NODE.md).
 
-> **The control plane below is the current source of truth.** `MULTI_NODE.md` (and the per-submodule
-> `MULTI_NODE.md` files) still describe the OLD per-message control protocol — `DRAIN_START`/`DRAIN_END`,
-> `CHECKPOINT_INIT_STEP`, `END_OF_EMULATION`, `INTENT/PERMISSION` — which **no longer exist**. All
-> coordination now rides the SYNC message via `CTRL_*` bits. Trust this file for sync/checkpoint/exit.
+> All coordination rides the SYNC message via `CTRL_*` bits (`qemu-pdes/include/net/pdes-communicator.h`);
+> this file is the detailed walk-through of that control plane.
 
 ## One idea: all control rides the SYNC (barrier) message
 

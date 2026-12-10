@@ -45,34 +45,21 @@ boot:
 load:
   components:
     experiment_context_node_0:
-      # loadvm_name: loaded
-      # interactive_tmux: true
       interaction_script: /home/dev/qflex/conf/WSV/expects/load_savevm_loaded_master.exp
       loadvm_name: booted
     experiment_context_node_1:
-      # loadvm_name: loaded
-      # interactive_tmux: true
       interaction_script: /home/dev/qflex/conf/WSV/expects/load_savevm_loaded_wait.exp
       loadvm_name: booted
 
 
 initialize:
-  components:
-    experiment_context_node_0:
-      loadvm_name: loaded
-    experiment_context_node_1:
-      loadvm_name: loaded
+  _leaf_defaults:
+    loadvm_name: loaded
 
 
-# TODO see if you have to pass in sample size 3 times or not
 fw:
-  components:
-    experiment_context:
-      loadvm_name: init_warmed
-    experiment_context_node_0:
-      loadvm_name: init_warmed
-    experiment_context_node_1:
-      loadvm_name: init_warmed
+  _leaf_defaults:
+    loadvm_name: init_warmed
 
 
 

@@ -364,7 +364,7 @@ expect {
     "(qemu) "
 }
 # Under PDES the prompt returns before the checkpoint lands: quit only once it is on disk.
-wait_for_substring "$exp_folder/Load.log" "savevm log 7" $BUDGET_CHECKPOINTING_S
+wait_for_substring "$exp_folder/Load.log" "savevm loaded: complete" $BUDGET_CHECKPOINTING_S
 send "quit\r"
 catch {expect eof}
 exit 0

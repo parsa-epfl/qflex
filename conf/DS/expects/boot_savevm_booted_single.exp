@@ -129,7 +129,7 @@ expect {
     "(qemu) "
 }
 # Under PDES the prompt returns before the checkpoint (deferred to the next quantum round): quit only once it is on disk.
-wait_for_substring "$exp_folder/Boot.log" "savevm log 7" $BUDGET_CHECKPOINTING_S
+wait_for_substring "$exp_folder/Boot.log" "savevm booted: complete" $BUDGET_CHECKPOINTING_S
 
 send "quit\r"
 catch {expect eof}

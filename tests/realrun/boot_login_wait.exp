@@ -93,7 +93,7 @@ proc wait_for_file {path budget_seconds} {
 
 # Poll a file for a literal substring with a wall-clock budget. Used to wait
 # for our own per-node savevm to complete by tailing the bash-redirected
-# Boot.log for qemu's `savevm log 7` printf — that's the last thing
+# Boot.log for qemu's savevm completion line — that's the last thing
 # save_snapshot() emits before returning, so seeing it means save finished.
 proc wait_for_substring {path needle budget_seconds} {
     set deadline [expr {[clock seconds] + $budget_seconds}]
@@ -135,13 +135,13 @@ if {[catch {set f [open $my_at_login_flag "w"]; close $f} err]} {
 # --- 3. Wait for our OWN per-node savevm to complete ------------------------
 #
 # Master initiated `savevm boot-login`; the PDES drain dispatched a per-node
-# savevm to us as well. `savevm log 7` is the last printf inside save_snapshot()
+# savevm to us as well. the savevm completion line is the last printf inside save_snapshot()
 # (see migration/savevm.c) — it's the deterministic signal that our local
 # savevm finalised. Tail Boot.log (which captures qemu's stdout via the bash
 # redirect set up by the executor) for that marker.
 
-wait_for_substring $my_boot_log "savevm log 7" $BUDGET_CHECKPOINTING_S
-puts "saw 'savevm log 7' in $my_boot_log; per-node savevm completed"
+wait_for_substring $my_boot_log "savevm boot-login: complete" $BUDGET_CHECKPOINTING_S
+puts "saw the savevm completion line in $my_boot_log; per-node savevm completed"
 
 # Tell the master we're done so it can stop waiting and quit.
 if {[catch {set f [open $my_savevm_done_flag "w"]; close $f} err]} {

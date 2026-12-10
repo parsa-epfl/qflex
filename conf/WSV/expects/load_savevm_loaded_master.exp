@@ -1,9 +1,8 @@
 #!/usr/bin/env expect
 # MULTI-NODE MASTER (node_number == 0) WSV load. Loads from `booted`, brings
 # up the PDES NIC, ping-verifies the wire to the follower (0-drop required),
-# launches an in-guest detached tmux session with 3 windows (database,
-# memcached, web_server) on master, signals follower to start the faban
-# client, waits for follower's ramp-up sentinel, then `savevm loaded` via
+# starts database, memcached and web_server as detached containers on master,
+# signals follower to start the faban client, waits for follower's ramp-up sentinel, then `savevm loaded` via
 # the monitor and quits.
 #
 # Pair with conf/WSV/expects/load_savevm_loaded_wait.exp on the follower.
@@ -247,7 +246,7 @@ expect {
 send "\003"
 expect { timeout { } -re {[\$#] +} }
 sleep 2
-puts "master: nc preflight passed; starting tmux + cloudsuite services."
+puts "master: nc preflight passed; starting the cloudsuite services."
 
 # --- 5. Database: detached container, then ALTER USER via docker exec (retry) -
 # run_database.sh rewritten -it -> -dt (no tmux); MariaDB starts via the image
@@ -402,11 +401,11 @@ expect {
     "(qemu) "
 }
 
-# --- 12. Wait for own per-node savevm log 7 + 60s settle -------------------
+# --- 12. Wait for own per-node savevm completion line + 60s settle -------------------
 
-puts "master: savevm returned; polling Load.log for 'savevm log 7'..."
-wait_for_substring "$exp_folder/Load.log" "savevm log 7" $BUDGET_CHECKPOINTING_S
-puts "master: saw 'savevm log 7' — savevm-loaded finalised. Sleeping 60s..."
+puts "master: savevm returned; polling Load.log for the savevm completion line..."
+wait_for_substring "$exp_folder/Load.log" "savevm loaded: complete" $BUDGET_CHECKPOINTING_S
+puts "master: saw the savevm completion line — savevm-loaded finalised. Sleeping 60s..."
 sleep 60
 
 send "quit\r"

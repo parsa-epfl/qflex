@@ -4,7 +4,7 @@
 # `loadvm booted`, so the guest is back at the logged-in shell prompt — no
 # re-login needed. Runs your INSERT YOUR SETUP HERE block, then waits for
 # THIS node's per-node `save_snapshot()` to finalise (by polling this node's
-# own Load.log for `savevm log 7` — the last printf inside migration/savevm.c's
+# own Load.log for the savevm completion line — the last printf inside migration/savevm.c's
 # save_snapshot).
 #
 # DOES NOT issue `savevm` over the monitor. PDES `savevm` is master-only — the
@@ -12,11 +12,11 @@
 # writes every node's per-node qcow2; we just have to stay alive long enough
 # for our end of the drain to finalise.
 #
-# Why poll for `savevm log 7` and not just `expect eof`:
+# Why poll for the savevm completion line and not just `expect eof`:
 #   `expect eof` reactively waits for the executor's `_kill_peer_qemus` to
 #   SIGKILL our QEMU after master's `quit` — that's timing-dependent and can
 #   land *before* our per-node save has finalised, leaving our qcow2 with no
-#   `loaded` snapshot. The `savevm log 7` marker is the deterministic signal
+#   `loaded` snapshot. The savevm completion line marker is the deterministic signal
 #   that our local save_snapshot returned. Peer-kill remains the safety net.
 #
 # Note the path target: `$exp_folder/Load.log` — load-phase qemu stdout lands
@@ -43,7 +43,7 @@
 #
 # We rewrite this file in-guest before launching (heredoc further down) with
 # --cpuset-cpus=8-15 → --cpuset-cpus=0-0 (match -smp 1) and 127.0.0.1 8 →
-# 192.168.100.1 1 (master's PDES IP + single client thread). If you need to
+# 192.168.100.1 4 (master's PDES IP + 4 client threads). If you need to
 # change anything about client.sh in this run, edit the heredoc below —
 # don't edit the in-image baked file (the change wouldn't survive a fresh
 # loadvm anyway, since the qcow2 owns the canonical copy).
@@ -128,7 +128,7 @@ proc quit_qemu {monitor_port} {
 # Poll a file for a literal substring with a wall-clock budget. min_count
 # lets a single Load.log host multiple savevm rounds — pass 2 on the second
 # call so we don't match the first savevm's still-present log 7. Used to
-# wait for per-node savevm to complete via qemu's `savevm log 7` printf
+# wait for per-node savevm to complete via qemu's savevm completion line
 # (last thing save_snapshot() emits before returning).
 proc wait_for_substring {path needle budget_seconds {min_count 1}} {
     set deadline [expr {[clock seconds] + $budget_seconds}]
@@ -186,7 +186,7 @@ expect {
 
 # TODO: replace this fixed 10 s wait with a sentinel-based handshake so the
 # two nodes coordinate on a "loaded" signal instead of guessing wall-clock.
-# Mirror the boot phase's `savevm log 7` pattern: each leaf touches a per-node
+# Mirror the boot phase's savevm completion line pattern: each leaf touches a per-node
 # "loaded" sentinel, peers wait_for_file each other's, then proceed.
 puts "follower: post-loadvm settle — waiting 10 s host time before guest config..."
 sleep 10
@@ -213,7 +213,7 @@ expect {
 
 sleep 5
 
-# TEMP: configure 192.168.100.2/24 on the PDES NIC (eth0). su to root because
+# configure 192.168.100.2/24 on the PDES NIC (eth0). su to root because
 # `ip` requires privileges; alpine's su asks for username and password (both
 # empty here), so two trailing \r's cover both prompts. Drop back to qflex
 # with `su qflex` after. eth0 here = the virtio-net-pci PDES NIC at PCI addr
@@ -271,16 +271,21 @@ expect {
 
 sleep 5
 
-# TEMP: ping the peer to verify the PDES wire is up under sync=true.
+# ping the peer to verify the PDES wire is up under sync=true.
 # Match on the iputils/busybox summary line, NOT on the next prompt — proves
-# ping actually ran. 30 s host wall-clock budget; under PDES that's plenty for
+# ping actually ran. BUDGET_PING_S host wall-clock budget; under PDES that's plenty for
 # 10 packets at -i 0.001 to land + summary to print.
 send "ping 192.168.100.1 -i 0.001 -c 10\r"
 set timeout $BUDGET_PING_S
 expect {
     timeout { puts "ERROR: ping summary didn't arrive within ${BUDGET_PING_S}s"; quit_qemu $monitor_port; exit 1 }
     -re {(\d+) packets transmitted, (\d+)[ ,]} {
-        puts "follower: ping summary -> $expect_out(1,string) transmitted, $expect_out(2,string) received"
+        set tx $expect_out(1,string); set rx $expect_out(2,string)
+        puts "follower: ping summary -> $tx transmitted, $rx received"
+        if {$tx != $rx} {
+            puts "ERROR: ping drops detected (tx=$tx rx=$rx); aborting"
+            quit_qemu $monitor_port; exit 1
+        }
     }
 }
 # drain post-summary prompt so the next send isn't racing leftover bytes
@@ -292,7 +297,7 @@ expect {
 
 sleep 5
 
-# TEMP: rewrite the in-image ./client.sh in-place so --cpuset-cpus matches our
+# rewrite the in-image ./client.sh in-place so --cpuset-cpus matches our
 # -smp 1 guest AND so the client points at the master's PDES IP rather than
 # 127.0.0.1. Image's baked client.sh asks for cpus 8-15 and aims at
 # 127.0.0.1 8 (8 client threads on local CPUs 8-15) — both wrong for our
@@ -327,10 +332,8 @@ expect {
 sleep 5
 
 # --- 2. Wait for master's first savevm 'loaded-server' to finalise ----------
-# Master writes load_loaded_server_done.flag after seeing its own `savevm
-# log 7`; until then the server isn't ready and the client would hit
-# nothing. Budget covers master's 45 min NodeDataChanged wait + 30 min
-# savevm = 75 min worst case.
+# Master writes load_loaded_server_done.flag after seeing its own savevm completion line; until then the server isn't ready and the client would hit
+# nothing. Budget covers master's NodeDataChanged wait plus its savevm.
 puts "follower: client.sh ready; waiting for master's $load_loaded_server_done_flag..."
 wait_for_file $load_loaded_server_done_flag [expr {$BUDGET_WORKLOAD_INIT_S + $BUDGET_CHECKPOINTING_S}]
 puts "follower: saw master's first savevm sentinel; launching client.sh."

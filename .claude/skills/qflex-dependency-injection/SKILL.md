@@ -74,7 +74,7 @@ A phase overlay is a top-level block whose key matches the running Typer command
 
 Flat-key forms — `boot: { latencies_ns_list: [...] }` — are **rejected** by [`_apply_phase_overlay`](../../../dep_injection/config_loader.py) so they don't silently no-op or land somewhere unexpected.
 
-Worked example for [conf/WS/ws-multi.yaml](../../../conf/WS/ws-multi.yaml): boot needs a relaxed wire (high latency, sync off) but every other phase keeps the per-leaf default. Each leaf hardcodes `latencies_ns_list: [100000]`, so a phase `_leaf_defaults` change wouldn't beat it — use `components.<name>` instead:
+Worked example for [conf/WS/multi_node/ws-multi.yaml](../../../conf/WS/multi_node/ws-multi.yaml): boot needs a relaxed wire (high latency, sync off) but every other phase keeps the per-leaf default. Each leaf hardcodes `latencies_ns_list: [100000]`, so a phase `_leaf_defaults` change wouldn't beat it — use `components.<name>` instead:
 
 ```yaml
 boot:

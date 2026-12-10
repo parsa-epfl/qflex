@@ -127,11 +127,13 @@ pass them with `xargs`:
 --prebuilt-workload 2c/djd
 --working-folder <WORK_DIR>
 --experiment-name djd-2c-001
---quantum-size-ns 2000
+--quantum-size 1000
 --llc-size-per-tile-mb 2
---parallel
---no-unique
+--is-parallel
 ```
+
+The same keys can live in a YAML (`./qflex <command> -c my-experiment.yaml`, see [conf/](https://github.com/parsa-epfl/qflex/tree/main/conf)
+for complete examples); the flags and the YAML keys share one set of names.
 
 <!-- termynal -->
 ```bash
@@ -143,13 +145,12 @@ $ xargs -a ./qflex.args -- ./qflex <command> [command options]
 !!! warning "Write full paths"
     `xargs` passes the lines as they are: it does not expand `~` or `$VARIABLES`, so write absolute paths.
 
-- `--core-count`, `--double-cores`, `--memory-gb`, `--network` and `--workload-name` come from `config.json`.
+- `--core-count`, `--doubled-vcpu`, `--memory-gb`, `--network` and `--workload-name` come from `config.json`.
   The snapshot only restores on the machine it was taken on, so qflex rejects values that do not match.
 - `--population-seconds` defaults to the workload's `suggested_population_seconds`; set it lower (e.g. `1`) for a
   quick test.
 - `--groups` defaults to the workload's [core groups](#core-groups); to override them, see
   [Your own workload](own-workload.md#core-groups).
-- `--no-unique` only silences a deprecation message: the experiment folder is always named `--experiment-name`.
 
 ---
 
@@ -301,9 +302,9 @@ bound (`acceptable_error`, default 5% at 95% confidence). The exit code tells wh
 !!! note "Other warming or measurement lengths"
     `result` and `train` analyze the measurement window of the timing run: the `measurement_ratio` intervals of
     `stat_interval_cycles` that follow the `warming_ratio` warming intervals (by default 1 interval after 2, i.e.
-    the third 100 µs interval). They read the same `warming_ratio` / `measurement_ratio` the run commands used,
-    from the YAML or the auto-generated flags, so a run with `--warming-ratio 4 --measurement-ratio 2` is analyzed
-    over its intervals 4–5 without further flags.
+    the third 100 µs interval). They read `warming_ratio` / `measurement_ratio` from their own YAML or flags, so give
+    `result` and `train` the same values the run commands used (keep them in `qflex.args` or the YAML once): a run
+    with `--warming-ratio 4 --measurement-ratio 2` is then analyzed over its intervals 4–5.
 
 ---
 
@@ -374,7 +375,7 @@ Repeat until `result` exits with `0`.
     one, see above): pass `--population-seconds`.
 
     **`... prebuilt 64, experiment 32 ... These settings are read from the workload's config.json`**
-    Remove `--core-count`, `--double-cores`, `--memory-gb` and `--network` from `qflex.args`.
+    Remove `--core-count`, `--doubled-vcpu`, `--memory-gb` and `--network` from `qflex.args`.
 
     **`run/root.qcow2 already exists`**
     The experiment name is taken by an experiment set up from another image; choose a new `--experiment-name`.

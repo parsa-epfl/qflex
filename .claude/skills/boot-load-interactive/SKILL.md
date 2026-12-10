@@ -99,7 +99,7 @@ expect "(qemu) "         ; send "quit\r"
 
 ### Path A under multi-node: master vs non-master scripts
 
-**Hard rule: when you script a snapshot under multi-node, the master and non-master nodes must run *different* `interaction_script`s.** PDES `savevm` triggers a `DRAIN_START` / `DRAIN_END` coordination across every node and persists per-node CPU+memory state as part of the distributed snapshot. The implications for your script are non-negotiable:
+**Hard rule: when you script a snapshot under multi-node, the master and non-master nodes must run *different* `interaction_script`s.** PDES `savevm` is announced on the master's next SYNC (`CTRL_CKP_REQUEST`) and every node saves its CPU+memory state at that quantum round as part of the distributed snapshot. The implications for your script are non-negotiable:
 
 - **Only node 0 sends `savevm` over its monitor.** If a non-master also sends it, you double-drive the drain and produce a corrupt snapshot. If nobody sends it, nothing happens.
 - **Non-master QEMUs must stay alive during the master's savevm.** They participate in the drain. A non-master that quits via the monitor before the master is done tears down the PDES wire mid-snapshot.

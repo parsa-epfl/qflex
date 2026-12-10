@@ -1,13 +1,13 @@
 #!/usr/bin/env expect
 # MULTI-NODE MASTER (node_number == 0) MS load. Loads from `booted`, brings up
 # the PDES NIC (eth0 = 192.168.100.1), ping- and nc-verifies the wire to the
-# follower, then runs the cloudsuite media-streaming server (nginx) in a single
-# tmux window, signals the follower to start its client, waits for the client to
+# follower, then runs the cloudsuite media-streaming server (nginx) as a detached
+# container, signals the follower to start its client, waits for the client to
 # finish, and `savevm loaded` via the monitor.
 #
 # Pair with conf/MS/expects/load_savevm_loaded_wait.exp on the follower. PDES
 # `savevm` is a distributed snapshot — only the master issues it; the follower
-# just polls its own Load.log for `savevm log 7`.
+# just polls its own Load.log for the savevm completion line.
 
 set timeout 900
 
@@ -306,9 +306,9 @@ expect {
     "(qemu) "
 }
 
-puts "master: savevm returned; polling Load.log for 'savevm log 7'..."
-wait_for_substring "$exp_folder/Load.log" "savevm log 7" $BUDGET_CHECKPOINTING_S
-puts "master: saw 'savevm log 7' — savevm-loaded finalised. Sleeping 60s..."
+puts "master: savevm returned; polling Load.log for the savevm completion line..."
+wait_for_substring "$exp_folder/Load.log" "savevm loaded: complete" $BUDGET_CHECKPOINTING_S
+puts "master: saw the savevm completion line — savevm-loaded finalised. Sleeping 60s..."
 sleep 60
 
 send "quit\r"

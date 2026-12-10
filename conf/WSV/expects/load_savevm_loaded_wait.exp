@@ -3,7 +3,7 @@
 # brings up the PDES NIC, ping-verifies the wire to master (0-drop required),
 # waits for master's server-ready sentinel, runs the faban client on the
 # serial spawn targeting 192.168.100.1, waits for `Ramp up completed`, signals
-# master, then waits for its OWN per-node `savevm log 7` (PDES drain cascade)
+# master, then waits for its OWN per-node the savevm completion line (PDES drain cascade)
 # before sleeping 60s and exiting.
 #
 # Pair with conf/WSV/expects/load_savevm_loaded_master.exp on node 0.
@@ -28,7 +28,7 @@
 #   refuse the container. After the rewrite + container start we send
 #   `./run/entrypoint.sh 192.168.100.1 4 --encryption=1 ...` inside the
 #   faban container's bash — that's the actual benchmark launch, target IP
-#   is master over the PDES wire (port 8443 on Apache, whose advertised
+#   is master over the PDES wire (port 8443 on nginx, whose advertised
 #   address master's load_savevm_loaded_master.exp sets to 192.168.100.1).
 # =============================================================================
 
@@ -276,11 +276,11 @@ if {[catch {set f [open $ramp_up_done_flag "w"]; close $f} err]} {
     puts "ERROR: could not write $ramp_up_done_flag: $err"; quit_qemu $monitor_port; exit 1
 }
 
-# --- 8. Wait for own per-node savevm log 7 + 60s settle --------------------
+# --- 8. Wait for own per-node savevm completion line + 60s settle --------------------
 
-puts "follower: waiting for own 'savevm log 7' in Load.log..."
-wait_for_substring "$exp_folder/Load.log" "savevm log 7" $BUDGET_CHECKPOINTING_S
-puts "follower: saw 'savevm log 7' — per-node savevm finalised. Sleeping 60s..."
+puts "follower: waiting for our own savevm completion line in Load.log..."
+wait_for_substring "$exp_folder/Load.log" "savevm loaded: complete" $BUDGET_CHECKPOINTING_S
+puts "follower: saw the savevm completion line — per-node savevm finalised. Sleeping 60s..."
 sleep 60
 
 quit_qemu $monitor_port

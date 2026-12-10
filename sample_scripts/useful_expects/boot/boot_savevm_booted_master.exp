@@ -38,6 +38,38 @@ set exp_folder   $env(EXP_FOLDER)
 catch {file mkdir $exp_folder}
 log_file -noappend "$exp_folder/expect_log.txt"
 
+# Login barrier: each leaf writes its own flag once at the shell prompt and waits for the peer's, so the
+# master's `savevm booted` only fires once every node is logged in (boot runs sync=false, the clocks drift).
+if {[info exists env(GROUP_EXP_FOLDER)]} {
+    set group_folder $env(GROUP_EXP_FOLDER)
+} else {
+    set group_folder [file dirname $exp_folder]
+}
+set master_login_flag "$group_folder/boot_master_login.flag"
+set wait_login_flag   "$group_folder/boot_wait_login.flag"
+catch {file delete -force $master_login_flag}
+
+proc wait_for_substring {path needle budget_seconds} {
+    set deadline [expr {[clock seconds] + $budget_seconds}]
+    while {[clock seconds] < $deadline} {
+        if {[file exists $path]} {
+            set fh [open $path r]; set content [read $fh]; close $fh
+            if {[string first $needle $content] >= 0} { return }
+        }
+        sleep 2
+    }
+    error "wait_for_substring: $needle never appeared in $path within ${budget_seconds}s"
+}
+
+proc wait_for_file {path budget_seconds} {
+    set deadline [expr {[clock seconds] + $budget_seconds}]
+    while {[clock seconds] < $deadline} {
+        if {[file exists $path]} { return }
+        sleep 2
+    }
+    error "wait_for_file: $path never appeared within ${budget_seconds}s"
+}
+
 proc connect_telnet {host port {budget_seconds 5}} {
     global timeout
     set saved_timeout $timeout
@@ -143,6 +175,14 @@ sleep 5
 catch {close -i $serial_sid}
 catch {wait -i $serial_sid}
 
+# --- Login barrier: announce we're at shell, wait for the follower(s) before savevm ----
+if {[catch {set f [open $master_login_flag "w"]; close $f} err]} {
+    puts "ERROR: could not write $master_login_flag: $err"; quit_qemu $monitor_port; exit 1
+}
+puts "master: wrote $master_login_flag; waiting for follower at $wait_login_flag..."
+wait_for_file $wait_login_flag $BUDGET_BOOT_LOGIN_S
+puts "master: follower at shell; proceeding to savevm booted."
+
 # --- 2. savevm booted via the monitor ----------------------------------------
 
 set monitor_sid [connect_telnet 127.0.0.1 $monitor_port $BUDGET_DEFAULT_S]
@@ -166,8 +206,8 @@ expect {
     timeout { puts "ERROR: savevm didn't return"; exit 1 }
     "(qemu) "
 }
-
-sleep 5
+# Under PDES the prompt returns before the deferred checkpoint lands: quit only once it is on disk.
+wait_for_substring "$exp_folder/Boot.log" "savevm booted: complete" $BUDGET_CHECKPOINTING_S
 
 send "quit\r"
 catch {expect eof}

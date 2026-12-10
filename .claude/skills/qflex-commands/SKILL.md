@@ -14,7 +14,7 @@ Every pipeline command class in [commands/](../../../commands/) takes an `Experi
 - `simulation_context: SimulationContext` — core counts, cache geometry, memory controllers, NIC string, quantum size, `machine_freq_ghz` and the `Machine` µarch knobs ([commands/machine.py](../../../commands/machine.py)).
 - `workload: Workload` — from [commands/workload/](../../../commands/workload/); name, `population` and the `groups` (`CoreGroup`: name, core range, IPC) that partition the vCPUs; the `phantom` group is the client's vCPUs.
 - Multi-node fields: `node_number`, `nics: list[NicLink]` ([commands/nic.py](../../../commands/nic.py); the legacy lists `neighbor_node_list`/`latencies_ns_list`/`syncs_list`/`pdes_net_devs` are mirrored from it), `partition_number`, `idx`.
-- Filesystem fields: `image_folder`, `image_name`, `mounting_folder`, `loadvm_name`, `experiment_name`, `keep_experiment_unique`, `seed_image_name`.
+- Filesystem fields: `image_folder`, `image_name`, `working_folder`, `loadvm_name`, `experiment_name`, `seed_image_name`.
 
 The factory `create_experiment_context` ([commands/config.py:467](../../../commands/config.py#L467)) is the **single source of truth** for both CLI and YAML — see the qflex-cli and qflex-dependency-injection skills.
 
@@ -22,7 +22,7 @@ The factory `create_experiment_context` ([commands/config.py:467](../../../comma
 
 | Method | Use |
 |---|---|
-| `get_experiment_folder_address()` | `<mounting_folder>/experiments/<experiment_name>[-<ts>]/` — pure path math; does not create the folder. |
+| `get_experiment_folder_address()` | `<working_folder>/experiments/<experiment_name>/` — pure path math; does not create the folder. |
 | `get_partition_folder()` | `<exp_folder>/run/partition_<N>/` (asserts `partition_number >= 0`) |
 | `is_multi_node()` | `node_number >= 0` |
 | `is_master_node()` | `node_number == 0` |
@@ -67,7 +67,7 @@ Every concrete command class (`Boot`, `Load`, `InitWarm`, `FunctionalWarming`, `
 `set_up_folders()` creates:
 
 ```
-<mounting_folder>/experiments/<experiment_name>[-YYYYMMDD-HHMMSS]/
+<working_folder>/experiments/<experiment_name>/
 ├── bin/
 ├── cfg/         ← Flexus configs (timing.cfg, flexus_configuration.json), core_info.csv
 ├── flags/
@@ -82,7 +82,7 @@ Every concrete command class (`Boot`, `Load`, `InitWarm`, `FunctionalWarming`, `
 └── partition.py, result.py    (copied from repo root; run from inside the experiment)
 ```
 
-`keep_experiment_unique=True` appends `-YYYYMMDD-HHMMSS` so repeated runs don't collide; `False` reuses the directory. The factory default is now `False` (the old `--unique` flag was deprecated and force-set False).
+The experiment folder is `<working_folder>/experiments/<experiment_name>`; repeated runs reuse it.
 
 The kraken libs path is **hardcoded** to `/home/dev/qflex/kraken_out/lib{knotty,semi}kraken.so` ([commands/config.py:323](../../../commands/config.py#L323)) — matches the in-container layout, will fail on a host build.
 
@@ -122,7 +122,7 @@ A node has `node_number >= 0` (`0` = master); single-node uses `-1`.
 - The four parallel lists (`neighbor_node_list`, `latencies_ns_list`, `syncs_list`, `pdes_net_devs`) **must all be the same length**, and `node_number` must be set when any are non-empty (asserted in [`create_experiment_context`](../../../commands/config.py#L467)).
 - `pdes_net_devs` values must be `'e1000'` or `'virtio-net-pci'`.
 - `syncs_list` values are `'true'`/`'false'` **strings, not bools**.
-- Inter-node traffic flows over POSIX shared memory (`/dev/shm/pdes_<from>_to_<to>...`), wired in by `ExperimentContext.setup_nic_args()`. **Master node clears stale shm files before launch**; non-master nodes do not. After a crashed run, [clean_up.sh](../../../clean_up.sh) removes `/dev/shm/pdes*` and kills lingering qemu processes — use it before retrying.
+- Inter-node traffic flows over POSIX shared memory (`/dev/shm/pdes_<from>_to_<to>...`), wired in by `ExperimentContext.setup_nic_args()`. **Master node clears stale shm files before launch**; non-master nodes do not. After a crashed run, kill the experiment's leftover qemu processes by PID before retrying.
 - Each node gets its own copy of the disk image (suffix `-node<N>`) via `copy_image_for_node()`.
 
 ## Adding a new pipeline step
@@ -162,7 +162,7 @@ If the new phase orchestrates multiple sub-steps, use `SequentialGroupExecutor` 
 ## Common pitfalls
 
 - **`run_in_background=True`** is `NotImplementedError`. Don't pass it.
-- **`set_up_folders()` runs at executor leaf time, not factory time.** `create_experiment_context` is pure now (the entire DI graph builds without touching the filesystem). `set_up_folders` + `setup_nic_args` run inside `prepare_for_execution()` which `_execute_leaf` calls right before the bash. Repeated runs of the same command in the same session still collide unless the YAML/CLI sets a unique `experiment_name` or you flip `keep_experiment_unique` to `True`.
+- **`set_up_folders()` runs at executor leaf time, not factory time.** `create_experiment_context` is pure now (the entire DI graph builds without touching the filesystem). `set_up_folders` + `setup_nic_args` run inside `prepare_for_execution()` which `_execute_leaf` calls right before the bash. Repeated runs of the same command reuse the experiment folder.
 - **Don't cache context-derived state in `__init__`.** Multi-experiment dispatch mutates `self.experiment_context` per sub via `mp.Process` pickle. Build per-context state (e.g. `QemuCommonArgParser`) inside `cmd()`. Caching at `__init__` time was the root cause of every "works for one node, breaks for two" bug encountered during the multi-experiment refactor.
 - **Hardcoded `/home/dev/qflex/kraken_out/`** path — anything that runs `set_up_folders()` outside the dev container will hit `FileNotFoundError`. Run inside the container or stub the kraken libs.
 - **Jinja template + Pydantic field drift** — when a Flexus config knob changes, search [templates/](../../../templates/) for it; you almost always need to update both sides.

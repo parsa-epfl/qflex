@@ -39,6 +39,18 @@ set master_login_flag "$group_folder/ds_boot_master_login.flag"
 set wait_login_flag   "$group_folder/ds_boot_wait_login.flag"
 catch {file delete -force $master_login_flag}
 
+proc wait_for_substring {path needle budget_seconds} {
+    set deadline [expr {[clock seconds] + $budget_seconds}]
+    while {[clock seconds] < $deadline} {
+        if {[file exists $path]} {
+            set fh [open $path r]; set content [read $fh]; close $fh
+            if {[string first $needle $content] >= 0} { return }
+        }
+        sleep 2
+    }
+    error "wait_for_substring: $needle never appeared in $path within ${budget_seconds}s"
+}
+
 proc connect_telnet {host port {budget_seconds 5}} {
     global timeout
     set saved_timeout $timeout
@@ -151,8 +163,8 @@ expect {
     timeout { puts "ERROR: savevm didn't return"; exit 1 }
     "(qemu) "
 }
-
-sleep 5
+# Under PDES the prompt returns before the deferred checkpoint lands: quit only once it is on disk.
+wait_for_substring "$exp_folder/Boot.log" "savevm booted: complete" $BUDGET_CHECKPOINTING_S
 
 send "quit\r"
 catch {expect eof}

@@ -149,11 +149,11 @@ expect {
 # --- 4. Multi-node only: wait for follower's savevm to also complete ---------
 #
 # Master's `(qemu)` prompt above signals MASTER's local save_snapshot returned
-# (after its `savevm log 7` print). The follower's per-node savevm runs in
+# (after its the savevm completion line print). The follower's per-node savevm runs in
 # parallel as part of the same PDES drain and finishes a beat later. If we
 # `quit` now, master's bash exits → executor's _kill_peer_qemus pkills the
 # follower's qemu mid-finalise. Wait for the follower to write
-# `node<N>_savevm_done.flag` (which it does AFTER seeing `savevm log 7` in its
+# `node<N>_savevm_done.flag` (which it does AFTER seeing the savevm completion line in its
 # own Boot.log) before we let master's bash unwind.
 
 if {$node_number == 0} {

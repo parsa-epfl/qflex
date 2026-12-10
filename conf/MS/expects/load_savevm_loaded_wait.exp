@@ -1,9 +1,10 @@
 #!/usr/bin/env expect
+# The workload containers' images are already in the qcow2; nothing is pulled from a registry.
 # MULTI-NODE FOLLOWER (node_number > 0) MS load. Loads from `booted`, brings up
 # the PDES NIC (eth0 = 192.168.100.2), ping-verifies the wire to master, waits
 # for the server, brings up eth1 internet, runs the client container, sets up an
 # iptables DNAT so localhost reroutes to the master, runs the hammar warm+load,
-# and waits for its OWN per-node `savevm log 7`.
+# and waits for its OWN per-node the savevm completion line.
 #
 # Pair with conf/MS/expects/load_savevm_loaded_master.exp on node 0. Does NOT
 # issue `savevm` over the monitor — savevm is master-only on multi-node.
@@ -342,12 +343,12 @@ puts "follower: all 4 tasks created; client load done."
 if {[catch {set f [open $client_done_flag "w"]; close $f} err]} {
     puts "ERROR: could not write $client_done_flag: $err"; quit_qemu $monitor_port; exit 1
 }
-puts "follower: wrote $client_done_flag; waiting for own 'savevm log 7' in Load.log..."
+puts "follower: wrote $client_done_flag; waiting for our own savevm completion line in Load.log..."
 
-# --- 11. Wait for own per-node savevm log 7 + 60s settle -------------------
+# --- 11. Wait for own per-node savevm completion line + 60s settle -------------------
 
-wait_for_substring "$exp_folder/Load.log" "savevm log 7" $BUDGET_CHECKPOINTING_S
-puts "follower: saw 'savevm log 7' — per-node savevm finalised. Sleeping 60s..."
+wait_for_substring "$exp_folder/Load.log" "savevm loaded: complete" $BUDGET_CHECKPOINTING_S
+puts "follower: saw the savevm completion line — per-node savevm finalised. Sleeping 60s..."
 sleep 60
 
 quit_qemu $monitor_port

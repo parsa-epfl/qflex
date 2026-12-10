@@ -4,7 +4,7 @@
 >
 > | Term | Scope | What it synchronises | Where it lives | Mechanism |
 > |---|---|---|---|---|
-> | **PWQ** — Parallel Warming Quantum (this doc) | intra-machine | the **cores / vCPUs inside one full-system node** — i.e. all guest CPUs of a single simulated client/server machine running in one QEMU process | [`fw-qemu/util/dynamic_barrier.c`](fw-qemu/util/dynamic_barrier.c) + [`fw-qemu/accel/tcg/tcg-accel-ops-quantum.c`](fw-qemu/accel/tcg/tcg-accel-ops-quantum.c) (parallel/MTTCG); [`fw-qemu/accel/tcg/tcg-accel-ops-rr.c`](fw-qemu/accel/tcg/tcg-accel-ops-rr.c) (sequential/RR) | `dynamic_barrier_polling_t quantum_barrier` — a single in-process polling barrier; per-vCPU `quantum_budget` exhaustion triggers `EXCP_QUANTUM` → wait |
+> | **PWQ** — Parallel Warming Quantum (this doc) | intra-machine | the **cores / vCPUs inside one full-system node** — i.e. all guest CPUs of a single simulated client/server machine running in one QEMU process | [`fw-qemu/softmmu/dynamic_barrier.c`](fw-qemu/softmmu/dynamic_barrier.c) + [`fw-qemu/accel/tcg/tcg-accel-ops-quantum.c`](fw-qemu/accel/tcg/tcg-accel-ops-quantum.c) (parallel/MTTCG); [`fw-qemu/accel/tcg/tcg-accel-ops-rr.c`](fw-qemu/accel/tcg/tcg-accel-ops-rr.c) (sequential/RR) | `dynamic_barrier_polling_t quantum_barrier` — a single in-process polling barrier; per-vCPU `quantum_budget` exhaustion triggers `EXCP_QUANTUM` → wait |
 > | **MNQ** — Multi-Node Quantum | across full-system machines | separate **full-system nodes** — i.e. the distinct simulated client/server machines, each in its own QEMU process, communicating via `/dev/shm/pdes_*` rings | [`qemu-pdes/net/pdes-wwt.c`](qemu-pdes/net/pdes-wwt.c) (`quanta_sync`, `wwt_sync_check`, `pdes_pause`, `pdes_play`) + [`qemu-pdes/net/pdes-engine.c`](qemu-pdes/net/pdes-engine.c) | WWT (Wisconsin Wind Tunnel) quantum-boundary sync: every node's quantum timer fires at the same virtual-time boundary, exchanges `MSG_TYPE_SYNC` over shm, pauses until peer acks, then resumes together |
 >
 > These two barriers operate at **different scopes** and use **different code**. Don't conflate them:
@@ -13,7 +13,7 @@
 >
 > Naming note: "PWQ" stands for *Parallel Warming Quantum* — historical, since the design originated in the functional-warming phase. The same PWQ barrier is active in every phase where `fw-qemu` runs guest code (boot, init-warm, FW, sample-selection). "Node" in MNQ means a *full-system node* (one simulated machine), not a NUMA node inside one machine.
 >
-> The two barriers couple at exactly one place: the PWQ barrier-leader writes `QEMU_CLOCK_VIRTUAL` (§4); the MNQ layer reads that clock when stamping outgoing messages and gating quantum-boundary sync. The MNQ `engine->paused` is *supposed* to gate PWQ clock advance, but at the time of writing that hand-off is not implemented cooperatively on the PWQ side — see [`multi-node-fixs-temp.md`](multi-node-fixs-temp.md) if it still exists, or the `multi-node` skill for the MNQ side.
+> The two barriers couple at exactly one place: the PWQ barrier-leader writes `QEMU_CLOCK_VIRTUAL` (§4); the MNQ layer reads that clock when stamping outgoing messages and gating quantum-boundary sync. The MNQ `engine->paused` is *supposed* to gate PWQ clock advance, but at the time of writing that hand-off is not implemented cooperatively on the PWQ side — see the `multi-node` skill for the MNQ side.
 
 This doc explains how `fw-qemu` enforces PWQ — the quantum *between cores within a single QEMU process* — how that differs between parallel (MTTCG) and non-parallel (RR) modes, how virtual time is sourced in each, and where MNQ reads from it. Read this when you're debugging anything time-related INSIDE ONE MACHINE: missing PWQ barrier releases, drifting per-core timestamps, stuck cores, savevm that won't fire, or weird per-core vtime in checkpoints.
 
@@ -25,7 +25,7 @@ For WormCache's near-zero role in all of this see §6.
 
 ## TL;DR
 
-- **Two disjoint code paths.** Parallel uses [`fw-qemu/accel/tcg/tcg-accel-ops-quantum.c`](fw-qemu/accel/tcg/tcg-accel-ops-quantum.c) + the polling barrier in [`fw-qemu/util/dynamic_barrier.c`](fw-qemu/util/dynamic_barrier.c). Non-parallel uses [`fw-qemu/accel/tcg/tcg-accel-ops-rr.c`](fw-qemu/accel/tcg/tcg-accel-ops-rr.c) + upstream icount. No barrier in RR mode — single OS thread, nothing to sync.
+- **Two disjoint code paths.** Parallel uses [`fw-qemu/accel/tcg/tcg-accel-ops-quantum.c`](fw-qemu/accel/tcg/tcg-accel-ops-quantum.c) + the polling barrier in [`fw-qemu/softmmu/dynamic_barrier.c`](fw-qemu/softmmu/dynamic_barrier.c). Non-parallel uses [`fw-qemu/accel/tcg/tcg-accel-ops-rr.c`](fw-qemu/accel/tcg/tcg-accel-ops-rr.c) + upstream icount. No barrier in RR mode — single OS thread, nothing to sync.
 - **Mutually exclusive at the macro level.** `quantum_enabled()` is `(quantum_size != 0)` in [`fw-qemu/include/sysemu/quantum.h`](fw-qemu/include/sysemu/quantum.h). Parallel mode asserts `!icount_enabled()` at thread start.
 - **CLI picks the mode** in [`commands/qemu.py`](commands/qemu.py) `quantum_args()` — `-quantum size=N,check_period=M` (parallel) vs `-icount shift=0,…,q=N,check_period=M` (non-parallel). `is_parallel` is the toggle.
 - **`QEMU_CLOCK_VIRTUAL` is the single interface; the writer is what flips.** In parallel mode the barrier leader advances it by exactly `quantum_size` on each release; in non-parallel it's upstream icount per executed instruction.
@@ -51,7 +51,7 @@ else:
 
 `check_period_quantum_coeff` defaults to **53** ([`commands/config.py`](commands/config.py)) — i.e. WormCache is polled every 53 quanta by default. See §4 for what that means.
 
-The timing fork in [`qemu/`](qemu/) overrides `quantum_args()` to always emit `-icount shift=0,…` — quantum-style sync there is Flexus-driven, not fw-qemu-driven, so the polling barrier and `ip100ns` machinery described here are **fw-qemu only**.
+The timing fork in [`timing-qemu/`](timing-qemu/) overrides `quantum_args()` to always emit `-icount shift=0,…` — quantum-style sync there is Flexus-driven, not fw-qemu-driven, so the polling barrier and `ip100ns` machinery described here are **fw-qemu only**.
 
 ---
 
@@ -59,7 +59,7 @@ The timing fork in [`qemu/`](qemu/) overrides `quantum_args()` to always emit `-
 
 ### 2.1 Single global barrier, dynamic threshold = number of vCPUs
 
-[`fw-qemu/accel/tcg/tcg-accel-ops-quantum.c:49`](fw-qemu/accel/tcg/tcg-accel-ops-quantum.c) declares one global:
+[`fw-qemu/accel/tcg/tcg-accel-ops-quantum.c`](fw-qemu/accel/tcg/tcg-accel-ops-quantum.c) declares one global:
 
 ```c
 dynamic_barrier_polling_t quantum_barrier;
@@ -69,7 +69,7 @@ dynamic_barrier_polling_t quantum_barrier;
 
 ### 2.2 Barrier struct (the wait protocol)
 
-[`fw-qemu/include/qemu/dynamic_barrier.h:37-59`](fw-qemu/include/qemu/dynamic_barrier.h) + impl in [`fw-qemu/util/dynamic_barrier.c`](fw-qemu/util/dynamic_barrier.c):
+[`fw-qemu/include/qemu/dynamic_barrier.h`](fw-qemu/include/qemu/dynamic_barrier.h) + impl in [`fw-qemu/softmmu/dynamic_barrier.c`](fw-qemu/softmmu/dynamic_barrier.c):
 
 - **Ticket lock** (`next_ticket` / `now_serving`): FIFO over the *arrival* protocol. Held only to decide "am I the last thread to arrive?" — not held during waiting.
 - **`threshold`**: registered vCPU count.
@@ -77,10 +77,10 @@ dynamic_barrier_polling_t quantum_barrier;
 - **`return_value.one_64`**: a single 64-bit atomic packing `barrier_result_t { stop_request:32, generation:32 }`. This is the **broadcast channel** — every waiter spin-polls this word.
 - **`histogram[128]`**: one `time_histogram_t` per core, dumped to `quantum_histogram_<cpu_index>.log` on thread exit. Useful post-mortem for load imbalance / debugging long waits.
 
-`dynamic_barrier_polling_wait` ([`fw-qemu/util/dynamic_barrier.c:169-409`](fw-qemu/util/dynamic_barrier.c)):
+`dynamic_barrier_polling_wait` ([`fw-qemu/softmmu/dynamic_barrier.c`](fw-qemu/softmmu/dynamic_barrier.c)):
 
 1. Acquire ticket. If you are the **last thread** to arrive (`count == threshold - 1`):
-   - Call `increase_quantum_time()` ([`fw-qemu/softmmu/cpu-timers.c:173`](fw-qemu/softmmu/cpu-timers.c)) — `timers_state.quantum_set_time += quantum_size`. **This is the only place the global virtual clock advances in parallel mode.**
+   - Call `advance_quantum_time_ps()` ([`fw-qemu/softmmu/cpu-timers.c`](fw-qemu/softmmu/cpu-timers.c)) — `timers_state.quantum_set_time += quantum_size`. **This is the only place the global virtual clock advances in parallel mode.**
    - Run `pf_periodic_check_cb` if `current_cycle >= next_check_threshold` (WormCache's "snapshot now?" hook). If it returns true, set `broadcast_stop_request = 1` and `qemu_notify_event()`.
    - If `!runstate_is_running()`, set `stop_request = 2`.
    - Atomically store `{stop_request, generation+1}` to `return_value.one_64` — this releases everyone.
@@ -88,7 +88,7 @@ dynamic_barrier_polling_t quantum_barrier;
 
 ### 2.3 Per-vCPU budget — how a core runs out of quantum
 
-[`fw-qemu/accel/tcg/tcg-accel-ops-quantum.c:240-310`](fw-qemu/accel/tcg/tcg-accel-ops-quantum.c):
+[`fw-qemu/accel/tcg/tcg-accel-ops-quantum.c`](fw-qemu/accel/tcg/tcg-accel-ops-quantum.c):
 
 ```c
 cpu->quantum_generation = dynamic_barrier_polling_increase_by_1(&quantum_barrier);
@@ -160,7 +160,7 @@ The single source of truth in QEMU is `qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)`. I
 
 | Mode | Returned virtual time | Where advanced |
 |---|---|---|
-| Parallel (`-quantum`) | `timers_state.virtual_clock_snapshot + timers_state.quantum_set_time` | `increase_quantum_time()` ([line 173](fw-qemu/softmmu/cpu-timers.c)), called by the leader thread at the barrier. Step = `quantum_size`. |
+| Parallel (`-quantum`) | `timers_state.virtual_clock_snapshot + timers_state.quantum_set_time` | `advance_quantum_time_ps()` ([fw-qemu/softmmu/cpu-timers.c](fw-qemu/softmmu/cpu-timers.c)), called by the leader thread at the barrier. Step = `quantum_size`. |
 | Non-parallel (`-icount`) | Upstream icount: `qemu_icount << icount_time_shift` | Whenever `tcg_cpus_exec()` runs instructions in the RR loop. With `shift=0`, 1 ns per instruction at IPC=1. |
 
 PDES reads through `QEMU_CLOCK_VIRTUAL` ([`qemu-pdes/net/pdes-utility.c`](qemu-pdes/net/pdes-utility.c) `get_universal_virtual_time()`), so PDES is mode-agnostic — the parallel/non-parallel distinction is invisible to it.
@@ -170,9 +170,9 @@ PDES reads through `QEMU_CLOCK_VIRTUAL` ([`qemu-pdes/net/pdes-utility.c`](qemu-p
 Two different cadences, both controlled by the `-quantum` flag (or `-icount` in RR mode):
 
 - **`quantum_size`** (ns): the *atomic unit of inter-thread virtual time advance*. Every barrier release moves the global clock by exactly this. Per-core budget = `(quantum_size * ip100ns) / 100` instructions. Bound: `assert(quantum_size < 0x7fffffff)`.
-- **`check_period`** (alias `quantum_check_threshold`): must be an integer multiple of `quantum_size` (asserted at [`fw-qemu/softmmu/quantum.c:19`](fw-qemu/softmmu/quantum.c)). Controls **how often `pf_periodic_check_cb` is asked "snapshot?"** — NOT how often the barrier is hit.
+- **`check_period`** (alias `quantum_check_threshold`): must be an integer multiple of `quantum_size` (asserted at [`fw-qemu/softmmu/quantum.c`](fw-qemu/softmmu/quantum.c)). Controls **how often `pf_periodic_check_cb` is asked "snapshot?"** — NOT how often the barrier is hit.
 
-Inside the barrier ([`fw-qemu/util/dynamic_barrier.c:206-221`](fw-qemu/util/dynamic_barrier.c)) the leader maintains a `current_cycle` running counter (incremented by `quantum_size` per release) and `next_check_threshold` (advances by `quantum_check_threshold` per callback fire). The callback fires at `current_cycle = N * check_period` for N = 1, 2, … In RR mode the same logic uses `icount_checking_period` instead — same protocol, different driver.
+Inside the barrier ([`fw-qemu/softmmu/dynamic_barrier.c`](fw-qemu/softmmu/dynamic_barrier.c)) the leader maintains a `current_cycle` running counter (incremented by `quantum_size` per release) and `next_check_threshold` (advances by `quantum_check_threshold` per callback fire). The callback fires at `current_cycle = N * check_period` for N = 1, 2, … In RR mode the same logic uses `icount_checking_period` instead — same protocol, different driver.
 
 ---
 
@@ -182,7 +182,7 @@ What makes the simulator able to model heterogeneous cores running at different 
 
 ### File contract
 
-[`fw-qemu/accel/tcg/tcg-accel-ops-quantum.c:58-116`](fw-qemu/accel/tcg/tcg-accel-ops-quantum.c) `quantum_initialize_core_info_table`:
+[`fw-qemu/accel/tcg/tcg-accel-ops-quantum.c`](fw-qemu/accel/tcg/tcg-accel-ops-quantum.c) `quantum_initialize_core_info_table`:
 
 - Path: `-quantum ipns_file=…`; default `core_info.csv` (resolved in the cwd, which is `<exp>/run/`).
 - Two header shapes:
@@ -207,7 +207,7 @@ IPC (instructions per cycle) × GHz (cycles per ns) = instructions per ns = `ipn
 
 ### How a vCPU picks it up
 
-[`fw-qemu/accel/tcg/tcg-accel-ops-quantum.c:204`](fw-qemu/accel/tcg/tcg-accel-ops-quantum.c) at the top of `mttcg_cpu_thread_fn`:
+[`fw-qemu/accel/tcg/tcg-accel-ops-quantum.c`](fw-qemu/accel/tcg/tcg-accel-ops-quantum.c) at the top of `mttcg_cpu_thread_fn`:
 
 ```c
 cpu->ip100ns = core_info_table[cpu->cpu_index].ip100ns;
@@ -224,7 +224,7 @@ Worked example: `quantum_size=1_000_000` ns, core 0 with `ip100ns=150` (1.5 IPC 
 Verified by grepping the entire [WormCache/](WormCache/) tree:
 
 - Zero hits for `barrier`, `dynamic_barrier`, `pdes`, `wwt`, `sync_count`, or any inter-vCPU synchronization primitive.
-- Only `quantum` reference is `quantum_checking_callback` in [`WormCache/src/chronic/snapshot.rs`](WormCache/src/chronic/snapshot.rs) — *registered* with QEMU via `qemu_plugin_register_periodic_check_cb`. **QEMU invokes it from the barrier leader (parallel) or RR loop (non-parallel)**; the plugin does not poll or enforce anything.
+- Only `quantum` reference is `quantum_checking_callback` in [`WormCache/src/components/cache_hierarchy/parallel_hierarchy/pure_fill.rs`](WormCache/src/components/cache_hierarchy/parallel_hierarchy/pure_fill.rs) — *registered* with QEMU via `qemu_plugin_register_periodic_check_cb`. **QEMU invokes it from the barrier leader (parallel) or RR loop (non-parallel)**; the plugin does not poll or enforce anything.
 - Per-vCPU `vcpu_tb_trans` callbacks instrument TBs (update cache/TLB/BP state) and return immediately. No locking that would gate other vCPUs.
 - `savevm_cb` only serialises state; it does not pause cores. Pause / drain is QEMU's + PDES's responsibility.
 
@@ -238,8 +238,8 @@ When a time / quantum / sync symptom shows up, walk this list in order:
 
 1. **Mode confusion.** Confirm which file is even running: `is_parallel=True` → parallel mode (`tcg-accel-ops-quantum.c` + barrier). `is_parallel=False` → RR mode (`tcg-accel-ops-rr.c`, no barrier). Symptoms of mode confusion: `g_assert(!icount_enabled())` panic at thread start (means parallel-mode CLI received with icount enabled somehow); per-core budget of 0 (means parallel-mode CLI but `core_info.csv` not found / all cores got `ip100ns=0`).
 2. **Threshold mismatch.** Parallel mode: barrier threshold must equal the number of vCPU threads that registered via `increase_by_1`. Symptoms: cores spin forever at the barrier (last-thread never arrives because the threshold is wrong). Inspect via the histogram dump (`quantum_histogram_<i>.log`) at thread exit, or printf the threshold from `quantum_barrier`.
-3. **`stop_request` propagation.** Cores stuck in `dynamic_barrier_polling_wait`: check `runstate_is_running()` and the 1M-spin runstate poll. If runstate looks fine but waiters never release, the leader thread either never arrived (threshold issue) or crashed mid-`increase_quantum_time()`.
-4. **`check_period` constraint.** [`fw-qemu/softmmu/quantum.c:19`](fw-qemu/softmmu/quantum.c) asserts `check_period >= quantum_size && check_period % quantum_size == 0`. If the CLI is computing `check_period = quantum_size * 53.0` (default coeff), that's already an integer multiple — but tweaking `check_period_quantum_coeff` to a non-integer is a likely abort cause.
+3. **`stop_request` propagation.** Cores stuck in `dynamic_barrier_polling_wait`: check `runstate_is_running()` and the 1M-spin runstate poll. If runstate looks fine but waiters never release, the leader thread either never arrived (threshold issue) or crashed mid-`advance_quantum_time_ps()`.
+4. **`check_period` constraint.** [`fw-qemu/softmmu/quantum.c`](fw-qemu/softmmu/quantum.c) asserts `check_period >= quantum_size && check_period % quantum_size == 0`. If the CLI is computing `check_period = quantum_size * 53.0` (default coeff), that's already an integer multiple — but tweaking `check_period_quantum_coeff` to a non-integer is a likely abort cause.
 5. **Snapshot not firing.** `pf_periodic_check_cb` returning `true` is what sets `stop_request=1`. If snapshots don't happen: (a) is WormCache loaded? (b) is its mode `warm` or `ff`? (c) is `check_period` so large that the next threshold hasn't been crossed yet? (d) is the callback actually firing — add a printf and rebuild.
 6. **Multi-node drift.** Multi-node sync relies on every node using the **same `quantum_size`**. PDES message timestamps are pulled from `QEMU_CLOCK_VIRTUAL` which advances by `quantum_size` per release; if two nodes have different `quantum_size`, they'll desync deterministically. Inspect: `grep -- '-quantum' <Boot.log>` or `<Load.log>` on each node.
 7. **Per-core vtime ≠ global vtime.** In parallel mode they should be equal (modulo the post-idle catch-up window in wait-block C). If they diverge by more than one quantum on a core, that core is probably stuck inside an atomic op or an interrupt path that bypassed the barrier — look for log lines from wait-block B or C.
@@ -254,13 +254,13 @@ When a time / quantum / sync symptom shows up, walk this list in order:
 fw-qemu side (the QFlex-added stack):
 
 - [`fw-qemu/include/qemu/dynamic_barrier.h`](fw-qemu/include/qemu/dynamic_barrier.h) — barrier struct + API
-- [`fw-qemu/util/dynamic_barrier.c`](fw-qemu/util/dynamic_barrier.c) — polling wait, ticket lock, stop_request semantics, histogram per core
+- [`fw-qemu/softmmu/dynamic_barrier.c`](fw-qemu/softmmu/dynamic_barrier.c) — polling wait, ticket lock, stop_request semantics, histogram per core
 - [`fw-qemu/accel/tcg/tcg-accel-ops-quantum.c`](fw-qemu/accel/tcg/tcg-accel-ops-quantum.c) — MTTCG thread fn, three wait blocks, per-core budget, `ip100ns` load
 - [`fw-qemu/accel/tcg/helper-quantum.c`](fw-qemu/accel/tcg/helper-quantum.c) — TB-injected budget decrement
 - [`fw-qemu/accel/tcg/translator.c`](fw-qemu/accel/tcg/translator.c) — injects the helper
 - [`fw-qemu/accel/tcg/cpu-exec.c`](fw-qemu/accel/tcg/cpu-exec.c) — `EXCP_QUANTUM` exception path
 - [`fw-qemu/softmmu/quantum.c`](fw-qemu/softmmu/quantum.c) + [`fw-qemu/include/sysemu/quantum.h`](fw-qemu/include/sysemu/quantum.h) — `-quantum` parsing, `quantum_enabled()` macro
-- [`fw-qemu/softmmu/cpu-timers.c`](fw-qemu/softmmu/cpu-timers.c) — `increase_quantum_time()`, `QEMU_CLOCK_VIRTUAL` mode switching
+- [`fw-qemu/softmmu/cpu-timers.c`](fw-qemu/softmmu/cpu-timers.c) — `advance_quantum_time_ps()`, `QEMU_CLOCK_VIRTUAL` mode switching
 - [`fw-qemu/include/qemu/plugin-pf.h`](fw-qemu/include/qemu/plugin-pf.h) — `cpu_virtual_time[]` per-core array
 - [`fw-qemu/include/qemu/histogram.h`](fw-qemu/include/qemu/histogram.h) + [`fw-qemu/util/histogram.c`](fw-qemu/util/histogram.c) — per-core wait histograms
 
@@ -281,7 +281,7 @@ PDES coupling (only at the edges):
 
 WormCache (only to confirm non-involvement):
 
-- [`WormCache/src/chronic/snapshot.rs`](WormCache/src/chronic/snapshot.rs) — registers `quantum_checking_callback`; everything else is observer state
+- [`WormCache/src/components/cache_hierarchy/parallel_hierarchy/pure_fill.rs`](WormCache/src/components/cache_hierarchy/parallel_hierarchy/pure_fill.rs) — registers `quantum_checking_callback`; everything else is observer state
 
 ---
 

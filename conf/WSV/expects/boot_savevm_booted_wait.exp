@@ -1,7 +1,7 @@
 #!/usr/bin/env expect
 # MULTI-NODE FOLLOWER (node_number > 0) WSV boot. Boots Alpine, logs in as
 # qflex/qflex, writes its login sentinel, waits for master's login sentinel,
-# then polls its OWN Boot.log for `savevm log 7` (the deterministic marker
+# then polls its OWN Boot.log for the savevm completion line (the deterministic marker
 # that the PDES drain has finalised our per-node snapshot). Does NOT issue
 # `savevm` over the monitor — savevm is master-only on multi-node.
 #
@@ -136,10 +136,10 @@ if {[catch {set f [open $wait_login_flag "w"]; close $f} err]} {
 }
 puts "follower: wrote $wait_login_flag; waiting for master at $master_login_flag..."
 wait_for_file $master_login_flag $BUDGET_BOOT_LOGIN_S
-puts "follower: master at shell; waiting for our own 'savevm log 7' in Boot.log..."
+puts "follower: master at shell; waiting for our own savevm completion line in Boot.log..."
 
 # --- 3. Wait for our OWN per-node savevm to finalise ------------------------
 
-wait_for_substring "$exp_folder/Boot.log" "savevm log 7" $BUDGET_CHECKPOINTING_S
-puts "follower: saw 'savevm log 7' — per-node savevm complete; exiting."
+wait_for_substring "$exp_folder/Boot.log" "savevm booted: complete" $BUDGET_CHECKPOINTING_S
+puts "follower: saw the savevm completion line — per-node savevm complete; exiting."
 exit 0

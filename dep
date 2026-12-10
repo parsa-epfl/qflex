@@ -28,8 +28,8 @@ def build_docker(
 
 @app.command()
 def start_docker(
-    mounting_folder: Annotated[Optional[str], typer.Option(help="Folder to mount for files. If omitted, read from --config's resolved mounting_folder.")] = None,
-    config: Annotated[Optional[str], typer.Option("--config", "-c", help="YAML experiment config; its resolved mounting_folder is mounted when --mounting-folder is not given.")] = None,
+    mounting_folder: Annotated[Optional[str], typer.Option(help="Folder to mount for files. If omitted, read from --config's resolved working_folder.")] = None,
+    config: Annotated[Optional[str], typer.Option("--config", "-c", help="YAML experiment config; its resolved working_folder is mounted when --mounting-folder is not given.")] = None,
     debug: Annotated[bool, typer.Option(help="Start the Docker container in debug mode.")] = False,
     worm: Annotated[bool, typer.Option(help="Build the Docker image with WORM support. Experimental")] = False,
     start_directory: Annotated[str, typer.Option(help="Directory to start in inside the container.")] = None,

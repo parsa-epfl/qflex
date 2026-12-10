@@ -77,8 +77,8 @@ Used by `boot_login_savevm.exp` (master / single-node) + `boot_login_wait.exp` (
 
 * Each non-master follower touches `<group_folder>/node<N>_at_login.flag` as soon as it sees `[Ll]ogin: ` on serial.
 * Master polls for the expected follower's flag (currently hard-coded `node1_at_login.flag` for the 2-node case) before sending `delvm` + `savevm` on its monitor.
-* Master sends `savevm`, then `expect "(qemu) "` — that prompt comes back AFTER master's local `save_snapshot()` returns (i.e. after master's `savevm log 7` print).
-* Follower's per-node savevm runs in parallel as part of the same PDES drain and finishes a beat later. Follower's expect tails its own `Boot.log` (which captures qemu's stdout via the bash `> Boot.log` redirect) for the literal substring `savevm log 7` — the last printf inside `save_snapshot()` in [fw-qemu/migration/savevm.c](../../../fw-qemu/migration/savevm.c). Seeing it in the file means the follower's local savevm finalised.
+* Master sends `savevm`, then `expect "(qemu) "` — that prompt comes back AFTER master's local `save_snapshot()` returns (i.e. after master's savevm completion line (`savevm <name>: complete`) print).
+* Follower's per-node savevm runs in parallel as part of the same PDES drain and finishes a beat later. Follower's expect tails its own `Boot.log` (which captures qemu's stdout via the bash `> Boot.log` redirect) for the literal substring the savevm completion line (`savevm <name>: complete`) — the last printf inside `save_snapshot()` in [fw-qemu/migration/savevm.c](../../../fw-qemu/migration/savevm.c). Seeing it in the file means the follower's local savevm finalised.
 * Follower writes `<group_folder>/node<N>_savevm_done.flag`.
 * Master polls for that flag with `BUDGET_CHECKPOINTING_S` budget; once it appears, master sends `quit` over its monitor.
 * Follower runs `quit_qemu` after writing its done flag.

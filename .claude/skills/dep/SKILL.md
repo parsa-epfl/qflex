@@ -102,11 +102,10 @@ Plus these process-level flags (mostly for multi-node QEMU + gdb):
 
 Three sequential `docker buildx build` invocations (see `DockerBuild.cmd` in [commands/docker.py](../../../commands/docker.py)):
 
-1. **`Dockerfile` → `qflex-dependencies`**: Ubuntu 22.04 base, gcc-13 toolchain, all libqemu/libflexus build deps (`libcapstone-dev`, `libslirp-dev`, `libpixman-1-dev`, `libglib2.0-dev`, `meson`, `ninja-build`, `cmake`), `iputils-ping`, perf packages (`linux-tools-common` + `linux-tools-generic` + a `/usr/local/bin/perf` shim because `linux-tools-$(uname -r)` is host-kernel-pinned), Python toolchain + `conan` via pip, the Rust toolchain via `rustup`, and `cargo install inferno` for collapsing perf samples + rendering flame graphs.
+1. **`Dockerfile` → `qflex-dependencies`**: Ubuntu 24.04 base, gcc-14 toolchain, all libqemu/libflexus build deps (`libcapstone-dev`, `libslirp-dev`, `libpixman-1-dev`, `libglib2.0-dev`, `meson`, `ninja-build`, `cmake`), `iputils-ping`, perf packages (`linux-tools-common` + `linux-tools-generic` + a `/usr/local/bin/perf` shim because `linux-tools-$(uname -r)` is host-kernel-pinned), Python toolchain + `conan` via pip, the Rust toolchain via `rustup`, and `cargo install inferno` for collapsing perf samples + rendering flame graphs.
 2. **`Dockerfile.qemu.{debug,release}` → `qflex-{debug,release}:<ver>`**: Builds timing-qemu (`--enable-libqflex --enable-snapvm-external --enable-slirp --enable-capstone`), fw-qemu (`--enable-capstone` only), and **flexus** (`make kraken` → `kraken_out/`). Debug variant uses `COPY` to bake source into the image; release variant uses BuildKit `--mount=type=bind,source=...,rw` so the source isn't baked but the build outputs (`timing-qemu-saved/`, `fw-qemu-saved/`, `kraken_out/`) end up in the image layer.
 3. **`Dockerfile.WormCache` → `qflex-worm-{debug,release}:<ver>`** (only with `--worm`): Slim layer on top — Rust + cargo + inferno are inherited from the base, this file adds the `WormCache/` plugin build.
 
-The PPA line in the base Dockerfile (`add-apt-repository ppa:ubuntu-toolchain-r/test`) for gcc-13 is the most fragile part of the build — it 504s when launchpad is flaky.
 
 ## Preconditions in the host cwd
 
