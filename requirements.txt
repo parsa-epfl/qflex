@@ -1,14 +1,14 @@
-typer
-pydantic
+# Keep in sync with pyproject.toml (dependencies + the dev group).
 jinja2
-pandas
-numpy
-plotext
-rich
+pydantic
+typer
 omegaconf>=2.3
 injector>=0.21
-pytest
 libtmux
-plotille
 tqdm
+numpy
+pandas
+plotille
+rich
 scipy
+pytest

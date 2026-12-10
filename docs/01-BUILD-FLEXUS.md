@@ -4,15 +4,26 @@ BUILD FLEXUS
 Installing QFlex require building both QEMU and Flexus (the uArch simulators).
 This part focus on building __Flexus__
 
-## Build recipes (`just`)
+## Docker and the Makefile (the main path)
 
-All the build commands are defined once in `./justfile`, so the bare, Nix and
-Docker builds all follow the same path. The environment only provides the
-toolchain/dependencies:
+`./dep build-docker [--debug] [--worm]` builds the image; its Dockerfiles run the Makefile targets, which are also
+what you use inside the container to rebuild one component (`./dep start-docker --dev` mounts your sources over
+the image's copies):
+
+```bash
+make bxdb                                   # Rust snapshot database (linked by both QEMUs) + the bxdb CLI
+make flexus-config && make kraken MODE=release   # the three Flexus simulators per memory-controller count -> kraken_out/
+make timing-qemu-config MODE=release && make timing-qemu-build   # -> timing-qemu-saved/
+make fw-qemu-config && make fw-qemu-build                        # -> fw-qemu-saved/
+```
+
+## Build recipes (`just`, native and Nix)
+
+The same steps exist as `just` recipes in `./justfile` for building outside Docker; the environment only provides
+the toolchain/dependencies:
 
 * **bare**: install the system packages + `rustup`, then run `just ...`
 * **Nix**: `nix develop -i --keep HOME` (a pure shell), then run `just ...`
-* **Docker**: `./build docker` (the image runs the same recipes)
 
 ```bash
 just --list          # show every recipe
@@ -24,7 +35,7 @@ just all             # the whole stack
 ```
 
 The `./build` script is kept as a thin backward-compatible wrapper around these
-recipes.
+recipes (`./build docker` calls `./dep build-docker`).
 
 
 ## Docker
@@ -32,7 +43,7 @@ It is the easiest way of building __Flexus__
 You can both build docker and use it to run qflex through docker.
 
 ```bash
-./build docker {debug}      # equivalent to: PROFILE={debug} just all (inside the image)
+./dep build-docker [--debug]      # the Dockerfiles run the Makefile targets above
 ```
 
 The debug flag can be empty or set as debug to have the image be built in debug mode.

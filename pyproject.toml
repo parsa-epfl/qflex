@@ -8,6 +8,10 @@ dependencies = [
     "jinja2",
     "pydantic",
     "typer",
+    "omegaconf>=2.3",
+    "injector>=0.21",
+    "libtmux",
+    "tqdm",
     # Experiment scripts (result.py, collect.py, training_*.py)
     "numpy",
     "pandas",
@@ -17,6 +21,9 @@ dependencies = [
 ]
 
 [dependency-groups]
+dev = [
+    "pytest",
+]
 docs = [
     "mkdocs-material",
     "mkdocstrings[python]",

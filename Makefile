@@ -3,10 +3,10 @@ export PYTHONPATH := $(PWD):$(PYTHONPATH)
 
 
 serve-docs:
-	mkdocs serve -a 0.0.0.0:8888
+	uv run --group docs mkdocs serve -a 0.0.0.0:8888
 
 build-docs:
-	mkdocs build --clean
+	uv run --group docs mkdocs build --clean
 
 # Set QFLEX_RECOMPILE=1 to recompile timing-qemu + fw-qemu + flexus inside the
 # qflex_test container before pytest runs (starts the container if needed).
@@ -61,7 +61,6 @@ bump-patch:
 
 install-dev-requirements:
 	pip install -r requirements.txt && \
-	pip install -r requirements.docs.txt && \
 	pip install uv && \
 	uv tool install bump-my-version
 

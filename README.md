@@ -24,8 +24,9 @@ QFlex can be found in the [documentation](https://parsa-epfl.github.io/qflex/qui
 ### 1. Tools
 
 - [git](https://git-scm.com/)
-- [uv](https://docs.astral.sh/uv/), which runs the `./qflex` CLI
-- [Nix](https://nixos.org/) with flakes or [docker](https://www.docker.com/), to build the simulation stack
+- [docker](https://www.docker.com/): the simulation stack is built and run in the QFlex image
+- Python 3.12 with the CLI dependencies: `pip install -r requirements.txt` (or `uv sync`, from `pyproject.toml`)
+- Alternatively, [Nix](https://nixos.org/) with flakes and [just](https://github.com/casey/just) to build the stack natively
 
 ### 2. Clone the repository
 ```sh
@@ -41,13 +42,17 @@ mkdir -p <WORK_DIR>
 ```
 
 ### 4. Build the simulation stack
-With Nix, in a pure shell:
+Build the Docker image (both QEMUs, Flexus, bxdb and WormCache; `--debug` for a debug build) and start it with
+the working folder mounted at the same path:
+```sh
+./dep build-docker --worm
+./dep start-docker --worm --mounting-folder <WORK_DIR>
+```
+Inside the container the Makefile rebuilds single components (`make fw-qemu-build`, `make timing-qemu-build`,
+`make kraken MODE=release`, `make bxdb`); `./dep start-docker --dev` mounts your submodule sources over the
+image's copies for that. Without Docker, the same recipes run natively through `just` in a Nix shell:
 ```sh
 nix develop -i --keep HOME --command just all
-```
-Or start the Docker image, which contains the built stack, with the working folder mounted (at the same path):
-```sh
-uv run ./dep start-docker --worm --mounting-folder <WORK_DIR>
 ```
 
 ### 5. Run the CLI
