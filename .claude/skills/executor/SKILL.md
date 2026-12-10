@@ -223,7 +223,6 @@ Real subclass: `RunSinglePartitionCommand` ([run_single_partition.py](../../../c
 | `RunSinglePartitionCommand` | [run_single_partition.py](../../../commands/run_single_partition.py) | sequential group | Lazy `_build_children()`. |
 | `RunPartitionCommand` | [run_partition.py](../../../commands/run_partition.py) | dynamic group | Generates per-partition sub_experiments via `model_copy` + `clone_experiment_context(..., partition_number=p)` inside `execute()`, then dispatches via `_execute_group`. At partition-leaf level, delegates to `RunSinglePartitionCommand` inline. |
 | `RunResultCommand` | [result.py](../../../commands/result.py) | leaf | |
-| `Multi` | [multinode.py](../../../commands/multinode.py) | leaf | Single-node placeholder; the proper multi-node dispatch is via `sub_experiments` from YAML, not this command. |
 
 ## Multi-experiment tree shape (the canonical case)
 

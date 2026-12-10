@@ -79,8 +79,9 @@ host cwd                          →  /home/dev/qflex/...
   qemu-pdes/                        /home/dev/qflex/qemu-pdes
   WormCache/                        /home/dev/qflex/WormCache
   conf/                             /home/dev/qflex/conf
-  Makefile, partition.py, result.py, collect.py, compare.py, result_new.py, clean_up.sh, qflex (each individually mounted)
-  legacy *.args folders (multi-node-experiments/ etc.), experiments/, micro_scripts/ (when present)
+  partition.py, result.py, collect.py, compare.py, result_new.py, training_*.py, qflex (each individually mounted)
+  micro_scripts/, sample_scripts/, tests/ (when present)
+  with --dev: flexus/, fw-qemu/, timing-qemu/, qemu-pdes/, WormCache/, Makefile, requirements.txt (shadow the image's copies)
 
 host mounting_folder              →  same absolute path inside the container
                                      (NOT remapped — paths in YAML / CLI Just Work either way)
@@ -94,7 +95,7 @@ Plus these process-level flags (mostly for multi-node QEMU + gdb):
 | `--cap-add SYS_PTRACE --cap-add SYS_ADMIN` | Same. SYS_ADMIN is needed for some KVM/virtio paths. |
 | `--pid=host` | Multi-node nodes need to see each other's PIDs. |
 | `--cap-add NET_ADMIN --device=/dev/net/tun` | virtio-net-pci / e1000 setup inside the guest. |
-| `--shm-size=128g` | PDES rings under `/dev/shm/pdes_*` need real shared memory; smaller shm = silent multi-node breakage. |
+| `--shm-size=64g` | PDES rings under `/dev/shm/pdes_*` need real shared memory; smaller shm = silent multi-node breakage. |
 | `--dns <addr>` × N + `--dns-search <domain>` × N | Auto-discovered from the host's `/run/systemd/resolve/resolv.conf` (preferred) or `/etc/resolv.conf` via `_read_host_dns()` in [commands/docker.py](../../../commands/docker.py). Localhost resolvers are skipped. **Not exposed on the CLI** — this is intentionally hidden so users don't need to know about it. The reason it exists: on systemd-resolved hosts the stub `/etc/resolv.conf` points at `127.0.0.53`, which Docker filters when copying into containers — Docker then falls back to `8.8.8.8`, which is unreachable on locked-down networks. Discovering the real upstream resolvers and passing them via `--dns` sidesteps both. |
 
 ## Image-build chain

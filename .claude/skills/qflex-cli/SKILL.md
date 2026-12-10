@@ -23,7 +23,7 @@ def boot(
     experiment_context: ExperimentContext,
     vanilla: Annotated[bool, typer.Option(help="...")] = False,  # command-specific flag
 ):
-    Boot(experiment_context=experiment_context, vanilla=vanilla).execute(...)
+    Boot(experiment_context=experiment_context).execute(...)
 ```
 
 `@app.command()` bodies receive a fully-built `experiment_context: ExperimentContext` kwarg. Don't try to take an `ExperimentContext` directly as a Typer parameter — Typer can't introspect it as a flag tree.

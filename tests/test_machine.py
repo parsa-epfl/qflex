@@ -1,5 +1,5 @@
 """The machine knobs (commands/machine.py) reach the three rendered configs and the libqflex freq unchanged:
-E1 (defaults) and E2 (parity `machine:` block) must render byte-identical to the cfg those runs used."""
+the defaults and the parity `machine:` block must render byte-identical to the recorded cfg files."""
 import filecmp
 import os
 
@@ -16,8 +16,8 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
 
 @pytest.mark.parametrize("yaml,fixture,freq", [
-    ("conf/MS/compare-main/ms-e2e-mainval.yaml", "main", "2:1"),
-    ("conf/MS/compare-main/ms-e2e-parity.yaml", "parity", "2:2"),
+    ("conf/MS/ms.yaml", "main", "2:1"),
+    ("tests/fixtures/machine/parity.yaml", "parity", "2:2"),
 ])
 def test_render_matches_recorded_cfg(tmp_path, monkeypatch, yaml, fixture, freq):
     monkeypatch.chdir(REPO)
@@ -37,7 +37,7 @@ def test_machine_from_cli_only_given_keys():
 
 def test_machine_cli_override_merges_over_yaml(monkeypatch):
     monkeypatch.chdir(REPO)
-    ctx = build_experiment_context("conf/MS/compare-main/ms-e2e-parity.yaml",
+    ctx = build_experiment_context("tests/fixtures/machine/parity.yaml",
                                    component_overrides={"experiment_context": {"machine": Machine.from_cli("uarch_rob=256")}})
     m = ctx.simulation_context.machine
     assert (m.uarch_rob, m.uarch_sb, m.uarch_legacy_timing) == (256, 12, 1)   # CLI key wins, parity siblings stay

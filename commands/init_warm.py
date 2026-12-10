@@ -71,7 +71,6 @@ class InitWarm(SimulationCommand):
         ]
 
     def cmd(self) -> str:
-        self._assert_syncs_true()
         # Render the cfg files for THIS experiment_context (could be a sub after multi dispatch).
         worm_params_address = self._generate_cfgs()
 

@@ -79,17 +79,10 @@ def test_dc_multi_yaml_phase_overlays(cmd_name, component, expected_fields):
         )
 
 
-def test_cleanup_targets_clean_up_sh():
-    body = _read("cleanup.sh")
-    assert "./clean_up.sh" in body
-    assert os.path.exists(f"{REPO_ROOT}/clean_up.sh"), \
-        "cleanup.sh expects ./clean_up.sh at the repo root"
-
-
 @pytest.mark.parametrize("script", [
     "boot.sh", "load.sh", "init.sh", "fw.sh", "partition.sh",
     "run-partition.sh", "run-partition-p.sh", "run-partition-p-idx.sh",
-    "result.sh", "rm-partition.sh", "cleanup.sh",
+    "result.sh", "rm-partition.sh",
 ])
 def test_script_shell_parses(script):
     r = subprocess.run(["bash", "-n", f"{SCRIPTS}/{script}"],

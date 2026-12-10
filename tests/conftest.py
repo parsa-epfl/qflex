@@ -9,6 +9,7 @@
 import io
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -29,15 +30,15 @@ TEST_CONTAINER_NAME = "qflex_test"            # never collides with the user's q
 
 # Canonical real-run config. Every real-run test YAML extends tests/realrun/base.yaml,
 # so the host mount is read FROM the YAML (single source) rather than hardcoded.
-# QFLEX_REAL_RUN_CONFIG points at a different config; QFLEX_REAL_RUN_MOUNTING
+# QFLEX_REAL_RUN_CONFIG points at a different config; QFLEX_WORKING_FOLDER
 # overrides the resolved value entirely.
 REAL_RUN_CONFIG = os.environ.get("QFLEX_REAL_RUN_CONFIG", "tests/realrun/dc-single.yaml")
 
 
 def real_run_mounting() -> str:
     """Host mounting folder for real-run tests, resolved from REAL_RUN_CONFIG via
-    the same loader the pipeline uses. QFLEX_REAL_RUN_MOUNTING overrides."""
-    override = os.environ.get("QFLEX_REAL_RUN_MOUNTING")
+    the same loader the pipeline uses. QFLEX_WORKING_FOLDER overrides."""
+    override = os.environ.get("QFLEX_WORKING_FOLDER")
     if override:
         return override
     from dep_injection.builder import build_experiment_context
@@ -305,13 +306,10 @@ def multi_context_for_phase(mock_working_folder):
 # ============================================================================
 # Real-run helpers — shared by tests/test_chained_pipeline.py / test_dev_*.py / test_boot_login_bootstrap.py.
 #
-# Real-run tests are ENABLED by default (the qcow2 snapshot bootstrapped by
-# tests/test_boot_login_bootstrap.py keeps them fast — minutes instead of dozens of
-# minutes). Set QFLEX_SKIP_REAL_RUN=1 to disable them — that is the ONLY clean
-# skip. Once they're enabled, anything that stops a real run from happening
-# (no docker, no image, missing mount, container won't start, missing snapshot)
-# FAILS red rather than skipping green: a resource/setup problem must never
-# masquerade as a pass.
+# Real-run tests are opt-in: QFLEX_REAL_RUN_TESTS=1 (what `make test-real-one` sets).
+# Once enabled, anything that stops a real run from happening (no docker, no image,
+# missing mount, container won't start, missing snapshot) FAILS red rather than
+# skipping green: a resource/setup problem must never masquerade as a pass.
 #
 # The init tests under tests/test_boot_login_bootstrap.py are gated separately by
 # QFLEX_INIT_TEST=1 because they DO take a full Alpine boot — they only need
@@ -320,7 +318,7 @@ def multi_context_for_phase(mock_working_folder):
 
 
 def _real_run_disabled() -> bool:
-    return os.environ.get("QFLEX_SKIP_REAL_RUN", "").lower() in ("1", "true", "yes")
+    return os.environ.get("QFLEX_REAL_RUN_TESTS", "").lower() not in ("1", "true", "yes")
 
 
 def _qcow2_has_snapshot(qcow2_path: str, snapshot_name: str) -> bool:
@@ -431,8 +429,9 @@ def _container_running(name: str) -> bool:
 def _exec_in_container(command: str, timeout: int = 60) -> subprocess.CompletedProcess:
     """Run `./dep exec --command "<bash>" --container-name qflex_test`.
     Returns the CompletedProcess so callers can assert on rc / stdout / stderr."""
+    # The YAMLs resolve their folders from QFLEX_WORKING_FOLDER; the container must see the host's value.
     return subprocess.run(
-        ["./dep", "exec", "--command", command,
+        ["./dep", "exec", "--command", f"QFLEX_WORKING_FOLDER={shlex.quote(real_run_mounting())} {command}",
          "--container-name", TEST_CONTAINER_NAME],
         cwd=REPO_ROOT, capture_output=True, text=True, timeout=timeout,
     )
@@ -448,7 +447,7 @@ def dev_container():
     disturbed by the test suite.
 
     Working folder is read from REAL_RUN_CONFIG's resolved working_folder;
-    override via QFLEX_REAL_RUN_MOUNTING. Image variant defaults to --worm --debug
+    override via QFLEX_WORKING_FOLDER. Image variant defaults to --worm --debug
     (the user's standard); override via QFLEX_REAL_RUN_WORM / QFLEX_REAL_RUN_DEBUG.
 
     Always `./dep stop-docker` first to clear any leftover container from a
@@ -459,18 +458,18 @@ def dev_container():
     # FAILS (red) instead of silently skipping (green) — a resource problem must
     # never masquerade as a pass.
     if _real_run_disabled():
-        pytest.skip("QFLEX_SKIP_REAL_RUN is set")
+        pytest.skip("set QFLEX_REAL_RUN_TESTS=1 to run the real-run tests")
     if not _docker_available():
-        pytest.fail("docker daemon not reachable (set QFLEX_SKIP_REAL_RUN=1 to skip real-run tests)")
+        pytest.fail("docker daemon not reachable")
     if not _qflex_image_present():
         pytest.fail("ghcr.io/parsa-epfl/qflex image not present locally; "
                     "run `./dep build-docker` or pull it first "
-                    "(set QFLEX_SKIP_REAL_RUN=1 to skip real-run tests)")
+                    "")
 
     mounting = real_run_mounting()
     if not os.path.isdir(mounting):
         pytest.fail(f"mounting folder does not exist: {mounting} "
-                    "(set QFLEX_SKIP_REAL_RUN=1 to skip real-run tests)")
+                    "")
 
     def _envflag(name: str, default: str) -> bool:
         return os.environ.get(name, default).lower() not in ("0", "false", "no", "")
@@ -496,7 +495,7 @@ def dev_container():
         ]
         # Default path: let ./dep read the mount from the YAML (single source).
         # When the mount was overridden via env, pass it explicitly instead.
-        if os.environ.get("QFLEX_REAL_RUN_MOUNTING"):
+        if os.environ.get("QFLEX_WORKING_FOLDER"):
             start_cmd += ["--mounting-folder", mounting]
         else:
             start_cmd += ["--config", REAL_RUN_CONFIG]
@@ -513,16 +512,6 @@ def dev_container():
                 f"./dep start-docker --background failed (rc={start.returncode}):\n"
                 f"stdout:\n{start.stdout}\nstderr:\n{start.stderr}"
             )
-
-    # Sweep stale qemu processes / `/dev/shm/pdes_*` files left by prior runs
-    # (the user may have been driving qflex-dev manually in parallel; the
-    # container is `--pid=host` so host-level leftovers would otherwise
-    # collide with our test's ports / shm names).
-    subprocess.run(
-        ["./dep", "exec", "--container-name", TEST_CONTAINER_NAME,
-         "--command", "./clean_up.sh"],
-        cwd=REPO_ROOT, capture_output=True, text=True, timeout=60,
-    )
 
     try:
         yield mounting

@@ -29,7 +29,6 @@ class GenerateTestCommunication(SimulationCommand):
         self.duration_seconds = duration_seconds
 
     def cmd(self) -> str:
-        self._assert_syncs_true()
         exp = self.experiment_context
         # Systematic: every leaf resumes `loaded` and runs the generic capture script. Set both
         # programmatically (this command has no YAML phase block, so nothing wires them otherwise).

@@ -18,7 +18,6 @@ class FunctionalWarming(SimulationCommand):
         self.experiment_context = experiment_context
 
     def cmd(self) -> str:
-        self._assert_syncs_true()
         exp = self.experiment_context
         # Multi-fidelity phantom node: no detailed warming — run a plain parallel qemu like load
         # (no worm plugin). It feeds PDES and advances at the phantom IPC; the master's distributed

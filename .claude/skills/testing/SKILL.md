@@ -142,7 +142,7 @@ The asymmetry means **a tty-input bug in qemu's wiring shows up only in producti
 - `commands/run_idx.py` — appends `< /dev/null` directly to its inline `gdb -batch ... vanilla-qemu-system-aarch64 ...` cmdline (which doesn't go through `wrap_with_gdb`). Covers run-idx + run-single-partition + run-partition since the latter two delegate to `RunIdxCommand`.
 - `commands/load.py` vanilla branch — same direct append for the bare `./vanilla-qemu-system-aarch64` invocation.
 
-When you add a new phase / new qemu cmdline shape, redirect stdin from `/dev/null` unless the phase is genuinely interactive (Path B / `interactive_tmux=true` only). **Don't rely on the test container's lack of a tty for correctness** — the bug just resurfaces in production. The `commands/multinode.py` debug helper is the one intentional exception (kept interactive for one-off poking).
+When you add a new phase / new qemu cmdline shape, redirect stdin from `/dev/null` unless the phase is genuinely interactive (Path B / `interactive_tmux=true` only). **Don't rely on the test container's lack of a tty for correctness** — the bug just resurfaces in production.
 
 ## Adding a new test
 
@@ -218,7 +218,7 @@ Multi-node test YAMLs run a leaf per node in parallel. If one node finishes (cle
 
 **Peer-kill is the safety net, not the primary sync.** It fires whether or not your per-node savevm has finalised. For a multi-node `boot` that ends in `savevm`, the master implicitly sees its own `save_snapshot()` complete via the `(qemu) ` prompt returning, but the follower has no such signal — relying on `expect eof` (which fires when peer-kill closes the follower's serial telnet) is timing-dependent and can SIGKILL the follower mid-finalise → corrupt qcow2. The deterministic completion marker is the literal string `savevm log 7` (the last `printf` inside `migration/savevm.c`'s `save_snapshot()`). Have the follower poll its own `Boot.log` for that needle via the `wait_for_substring` proc; let peer-kill stay an unused safety net. See the `expect-scripts` skill for the script-side pattern.
 
-Test fixture-wise, [tests/conftest.py](../../../tests/conftest.py)'s `dev_container` runs `./dep exec --command ./clean_up.sh` immediately after `./dep start-docker` so any leftover qemu / `/dev/shm/pdes_*` from the user's parallel manual runs is swept before the test starts. Don't bypass that — host-level `pkill` on the user's environment is rude.
+Test fixture-wise, [tests/conftest.py](../../../tests/conftest.py)'s `dev_container` does not sweep the host: the container shares the host PID namespace and a host-level `pkill` would hit the user's parallel manual runs. Leftover qemus of a crashed test are killed by PID.
 
 ## Recompiling submodules before tests (`QFLEX_RECOMPILE=1`)
 
@@ -289,7 +289,7 @@ Concretely:
 * Need to load a YAML the test depends on? `dep_injection.builder.build_experiment_context(path, component_overrides=...)`. Don't read YAML manually.
 * Need to check whether a snapshot exists in a qcow2? `tests/conftest.py::_qcow2_has_snapshot` / `require_snapshot` / `require_boot_login_zstd`. Don't shell out to `qemu-img snapshot -l` from the test body.
 * Driving an end-to-end pipeline phase? `_exec_in_container("./qflex <phase> -c <yaml>", timeout=...)`. The CLI command's body is the source of truth for what that phase does — what folders it produces, what files it writes. The test asserts on rc and on helper-derived artifact paths; it does not duplicate the path math.
-* Need to clean up before re-running? Call the same CLI (e.g. `./qflex partition-cleanup` / `./qflex unpartition` / `./clean_up.sh` / `./dep stop-docker`). Hand-rolled `rm -rf .../partition_*` or `pkill -9 qemu-system` in test code is the same anti-pattern as the partition-path example above.
+* Need to clean up before re-running? Call the same CLI (e.g. `./qflex partition-cleanup` / `./qflex unpartition` / `./dep stop-docker`). Hand-rolled `rm -rf .../partition_*` or `pkill -9 qemu-system` in test code is the same anti-pattern as the partition-path example above.
 
 ```python
 # bad — reinvents production path layout in the test

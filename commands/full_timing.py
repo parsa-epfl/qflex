@@ -23,7 +23,6 @@ class FullTimingCommand(SequentialGroupExecutor, SimulationCommand):
         super().__init__([])
         self.experiment_context = experiment_context
         self.use_stdio = use_stdio
-        self._assert_syncs_true()
 
     def _build_children(self):
         exp = self.experiment_context

@@ -56,7 +56,6 @@ class RunPartitionCommand(SimulationCommand):
     def execute(self, to_stdio: bool = False, run_in_background: bool = False,
                 dry_run: bool = False, *,
                 sentinel_dir: str = None, log_path: str = None, err_path: str = None) -> bool:
-        self._assert_syncs_true()
         exp = self.experiment_context
 
         # Already a multi-node group from the YAML — let the base dispatch fan out. As the parent, own the

@@ -36,6 +36,7 @@ def start_docker(
     background: Annotated[bool, typer.Option("--background", help="Run detached, named ('qflex-dev'), and kept alive with `tail -f /dev/null`. Subsequent `./dep exec` calls then talk to this container instead of starting a fresh one each time.")] = False,
     container_name: Annotated[str, typer.Option(help="Name of the detached container (only used with --background).")] = DEFAULT_CONTAINER_NAME,
     image_version: Annotated[Optional[str], typer.Option(help="Image version tag to start. Defaults to the repo VERSION.")] = None,
+    dev: Annotated[bool, typer.Option("--dev", help="Also mount the host's flexus/, fw-qemu/, timing-qemu/, qemu-pdes/, WormCache/, Makefile and requirements.txt over the image's copies, to rebuild them in place.")] = False,
 ):
     """
     Start a Docker container with the QFlex environment.
@@ -63,6 +64,7 @@ def start_docker(
         background=background,
         container_name=container_name,
         image_version=image_version,
+        dev=dev,
     )
     docker_executor.execute(to_stdio=True, run_in_background=False)
     # TODO bring in the build scripts here as well

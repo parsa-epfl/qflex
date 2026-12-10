@@ -1,7 +1,6 @@
 from commands import Executor
 from .config import ExperimentContext
 from commands.qemu import QemuCommonArgParser, wrap_with_gdb
-# TODO IMPORTANT, remove vanilla option
 
 class Boot(Executor):
     # Boot is one of the two phases (with Load) where the user might want to
@@ -9,20 +8,10 @@ class Boot(Executor):
     # whether to dispatch into the libtmux path when interactive_tmux is set.
     SUPPORTS_INTERACTIVE = True
 
-    def __init__(self,
-                 experiment_context: ExperimentContext,
-                 vanilla: bool = False):
+    def __init__(self, experiment_context: ExperimentContext):
         self.experiment_context = experiment_context
-        self.vanilla = vanilla
 
     def cmd(self) -> str | list[str]:
-        if self.vanilla:
-            raise NotImplementedError(
-                "Booting with vanilla QEMU is not implemented yet. This was only meant "
-                "to be used for loading with vanilla QEMU for functional warming "
-                "preparation, but we can implement it if needed."
-            )
-
         exp = self.experiment_context
         # Path A (scripted): drop stdio so the parser emits serial-on-telnet via get_stdio().
         use_stdio = not bool(exp.interaction_script)

@@ -81,7 +81,6 @@ class RunIdxCommand(SimulationCommand):
                 + (exp.measurement_ratio * ratio_coefficient)) + 1
 
     def cmd(self) -> str:
-        self._assert_syncs_true()
         exp = self.experiment_context
         total_cycles = self.total_cycles()
         snapshot = self.snapshot_name()

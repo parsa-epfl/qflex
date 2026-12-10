@@ -542,23 +542,7 @@ class SimpleCMDExecutor(Executor):
 class SimulationCommand(Executor):
     """Base for phases that drive a multi-node simulation (FW, InitWarm, Load,
     run-partition / run-single-partition / run-idx). Boot and image-creation
-    are NOT simulation phases — they shouldn't inherit from this. The shared
-    invariant: every link in `syncs_list` must be `"true"` so per-node sampling
-    stays aligned. Single-node (empty syncs_list) is vacuously fine."""
-
-    def _assert_syncs_true(self) -> None:
-        # TODO this needs to be setup correctly later
-        return
-        exp = self.get_experiment()
-        if exp is None:
-            return
-        if exp.syncs_list is None or len(exp.syncs_list) == 0 or len(exp.neighbor_node_list) == 0:
-            return
-        bad = [s for s in exp.syncs_list if s != "true"]
-        assert not bad, (
-            f"{self.__class__.__name__}: all syncs_list entries must be 'true' "
-            f"(this phase needs deterministic multi-node sync), got {exp.syncs_list}"
-        )
+    are NOT simulation phases — they shouldn't inherit from this."""
 
 
 class SequentialGroupExecutor(Executor):

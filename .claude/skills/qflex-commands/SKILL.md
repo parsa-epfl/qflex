@@ -112,7 +112,6 @@ The Pipeline table in [CLAUDE.md](../../../CLAUDE.md) maps subcommands to phases
 | `simulate` / `statistical-sample` | `SimulateCommand` / `StatisticalSampleCommand` | [simulate.py](../../../commands/simulate.py), [statistical_sample.py](../../../commands/statistical_sample.py) | Chain phases `start_point` → `end_point`; iterate fw → … → result until the error bound is met |
 | `get-experiment-folder` / `duplicate-experiment` / `remove-experiment` | — / `DuplicateExperiment` / `RemoveExperiment` | `qflex`, [duplicate_experiment.py](../../../commands/duplicate_experiment.py), [remove_experiment.py](../../../commands/remove_experiment.py) | Pure-filesystem helpers on an experiment's folders |
 | `image list` / `image pull` | — | [prebuilt.py](../../../commands/prebuilt.py) | Prebuilt workload disks |
-| `multi` | `Multi` | [multinode.py](../../../commands/multinode.py) | Wraps `gdb --args ./qemu-system-aarch64 ...`; one-off debugging |
 
 Other files in the folder: [config.py](../../../commands/config.py) (the central data model — see top of this skill), [executer.py](../../../commands/executer.py) (Executor hierarchy), [docker.py](../../../commands/docker.py) (used by the `./dep` host CLI), [qemu.py](../../../commands/qemu.py), [nic.py](../../../commands/nic.py), [machine.py](../../../commands/machine.py), [utils.py](../../../commands/utils.py), [version.py](../../../commands/version.py).
 
@@ -176,4 +175,3 @@ If the new phase orchestrates multiple sub-steps, use `SequentialGroupExecutor` 
 - [templates/](../../../templates/) — `.j2` source files for Flexus/QEMU config.
 - [commands/machine.py](../../../commands/machine.py), [commands/workload/](../../../commands/workload/), [commands/nic.py](../../../commands/nic.py) — the `Machine`, `Workload` / `CoreGroup` and `NicLink` models.
 - [partition.py](../../../partition.py), [result.py](../../../result.py), [collect.py](../../../collect.py), [compare.py](../../../compare.py), [result_new.py](../../../result_new.py), `training_*.py` — root-level scripts that get copied into each experiment folder and invoked from there (not from the repo root).
-- [clean_up.sh](../../../clean_up.sh) — `/dev/shm/pdes*` cleanup + qemu process kill, for after a crashed multi-node run.

@@ -646,7 +646,7 @@ diagnose from the captured guest serial → fix → repeat until it passes.** Co
    user named, e.g. `./dep start-docker --background --container-name <name> --debug` if you
    must bring one up, else `./dep exec --container-name <name> …` into theirs.)
 2. **Run only the failing phase, clean first:**
-   `./dep exec --container-name <name> --command "./clean_up.sh; ./qflex load -c conf/<WL>/<wl>-multi.yaml"`.
+   `./dep exec --container-name <name> --command "./qflex load -c conf/<WL>/<wl>-multi.yaml"`.
    This auto-backgrounds; the real signal is the on-disk per-node logs, not the tool's stdout.
 3. **Poll every ~5 s** with a single foreground bash loop (`for i in $(seq 1 N); do … sleep 5;
    done` — a polling loop with `sleep` between checks is allowed; never `Monitor`/`run_in_background`,
@@ -680,7 +680,7 @@ Locate the per-node folders (pure path computation; filter the factory debug lin
 Launch the one phase in the user-named container (auto-backgrounds; watch the on-disk logs):
 
 ```bash
-./dep exec --container-name <name> --command "./clean_up.sh; ./qflex load -c conf/<WL>/<wl>-multi.yaml"
+./dep exec --container-name <name> --command "./qflex load -c conf/<WL>/<wl>-multi.yaml"
 ```
 
 The 5 s monitor loop (one foreground bash call; re-run windows ≤ ~110 iters to stay under the
@@ -707,7 +707,7 @@ done; tail -6 "$N1"
 ```
 
 Stop a run **scoped to this experiment only** (never blanket-kill on `--pid=host` — the dev
-containers share the host PID namespace, so a bare `pkill qemu-system-aarch64` / `./clean_up.sh`
+containers share the host PID namespace, so a bare `pkill qemu-system-aarch64`
 kills the user's *other* concurrent experiments too, in every container). Also note `pkill -f
 '<shm-prefix>'` self-matches its own shell and dies with exit 137 before cleaning shm. So kill
 **by PID**, gated on the experiment group, via the `[q]emu` bracket trick (which excludes this

@@ -115,8 +115,8 @@ Default to dry-run when adding tests; default to real runs only when the user as
 
 - **`./dep exec` exit codes propagate.** A QEMU crash inside the container surfaces as a non-zero exit. The Bash tool will report it and the live-streamed output usually has the gdb backtrace.
 - **The container runs as root inside.** Files written under the mounting folder (especially `experiments/<name>/run/...`) are owned by root from the host's perspective. If the user later wants to delete them outside the container, they may need `sudo`.
-- **`--shm-size=128g` is required for multi-node.** The default 64m breaks PDES silently. `start-docker --background` keeps the same flag as the interactive variant, but if you ever construct your own docker invocation, don't shrink it.
-- **Stale `/dev/shm/pdes_*` from a crashed prior run.** Multi-node real runs that crashed leave shm files behind. Run `./dep exec --command "./clean_up.sh"` first.
+- **`--shm-size=64g` is required for multi-node.** The default 64m breaks PDES silently. `start-docker --background` keeps the same flag as the interactive variant, but if you ever construct your own docker invocation, don't shrink it.
+- **Stale `/dev/shm/pdes_*` from a crashed prior run.** Multi-node real runs that crashed leave shm files behind; the master removes them when it starts, so only make sure no qemu of the crashed run is still alive (kill it by PID).
 - **Multi-node tmux mode (`interactive_tmux: true`) doesn't fit `./dep exec`.** That path needs a tmux server attached to a tty; the bg container has no tty. For the tmux interactive workflow the user must use `./dep start-docker` (no `--background`) first, then run `./qflex boot ...` inside.
 - **Path A scripts can be invoked via `./dep exec`** — the `interaction_script` runs alongside QEMU inside the container. `sample_scripts/` IS mounted into the container at `/home/dev/qflex/sample_scripts/`, so `--interaction-script /home/dev/qflex/sample_scripts/login_and_ls.exp` works.
 - **Don't forget `stop-docker` at the end.** A stray `qflex-dev` container blocks the next session start. Tests should always teardown in a fixture finally-block.
@@ -155,7 +155,7 @@ make test-real-one TEST=tests/test_dev_image_contents.py
 make test-real-one TEST=tests/test_dev_container_smoke.py::test_dev_container_exec_smoke
 ```
 
-Override the mounting folder via `QFLEX_REAL_RUN_MOUNTING=<path>`, the image variant via `QFLEX_REAL_RUN_WORM=0|1` and `QFLEX_REAL_RUN_DEBUG=0|1` (both default to `1` — i.e. `qflex-worm-debug-<ver>`, the user's canonical local image).
+Override the mounting folder via `QFLEX_WORKING_FOLDER=<path>`, the image variant via `QFLEX_REAL_RUN_WORM=0|1` and `QFLEX_REAL_RUN_DEBUG=0|1` (both default to `1` — i.e. `qflex-worm-debug-<ver>`, the user's canonical local image).
 
 ## Key files
 

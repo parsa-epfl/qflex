@@ -44,7 +44,6 @@ def test_qflex_script_imports_cleanly():
     "statistical-sample",
     "get-experiment-folder",
     "duplicate-experiment",
-    "multi",
     "create-base-image",
 ])
 def test_qflex_subcommand_help_renders(cmd):

@@ -27,7 +27,6 @@ class RunSinglePartitionCommand(SequentialGroupExecutor, SimulationCommand):
         self.owns_progress = owns_progress
         self._idx_total = 0
         self._idx_done = 0
-        self._assert_syncs_true()
 
     def _on_child_completed(self, child):
         # Count only real idx completions (not the rm/sleep helpers) and report up the channel.

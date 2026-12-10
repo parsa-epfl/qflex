@@ -15,7 +15,7 @@ Each test gates itself on the previous test's snapshot via `require_snapshot`,
 so a missing earlier step shows up as a SKIP rather than a misleading FAIL.
 
 Same gating as the rest of the real-run suite: enabled by default, set
-`QFLEX_SKIP_REAL_RUN=1` to disable. Init bootstrap (boot-login) lives in
+opt in with `QFLEX_REAL_RUN_TESTS=1`. Init bootstrap (boot-login) lives in
 test_boot_login_bootstrap.py and is gated separately by `QFLEX_INIT_TEST=1`.
 """
 import os
@@ -60,7 +60,7 @@ def _yaml_leaf_field_from(cmd_name: str, field: str, yaml_path: str):
 
 
 pytestmark = [
-    pytest.mark.skipif(_real_run_disabled(), reason="QFLEX_SKIP_REAL_RUN is set"),
+    pytest.mark.skipif(_real_run_disabled(), reason="set QFLEX_REAL_RUN_TESTS=1 to run the real-run tests"),
     pytest.mark.skipif(not _docker_available(), reason="docker daemon not reachable"),
     pytest.mark.skipif(not _qflex_image_present(),
                        reason="ghcr.io/parsa-epfl/qflex image not present locally"),

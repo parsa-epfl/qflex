@@ -10,8 +10,9 @@ _leaf_defaults:
   population_seconds: 10
   memory_gb: 32
   workload_name: web-serving
-  image_folder: /mnt/sdc/multi-node/image-1c/wsv/
-  working_folder: /mnt/sdc/multi-node/
+  # per-site paths: override with QFLEX_IMAGE_FOLDER / QFLEX_WORKING_FOLDER in the environment
+  image_folder: ${oc.env:QFLEX_IMAGE_FOLDER,/mnt/sdc/multi-node/image-1c/wsv/}
+  working_folder: ${oc.env:QFLEX_WORKING_FOLDER,/mnt/sdc/multi-node/}
   image_name: root.qcow2
   use_image_directly: true
   sample_size: 500

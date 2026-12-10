@@ -1,40 +1,28 @@
 from commands import SimulationCommand
 from .config import ExperimentContext
 from commands.qemu import QemuCommonArgParser, wrap_with_gdb
-# TODO IMPORTANT, remove vanilla option
 
 
 class Load(SimulationCommand):
     # See Boot — Load is the other interactive-eligible phase.
     SUPPORTS_INTERACTIVE = True
 
-    def __init__(self,
-                 experiment_context: ExperimentContext,
-                 vanilla: bool = False):
+    def __init__(self, experiment_context: ExperimentContext):
         self.experiment_context = experiment_context
-        self.vanilla = vanilla
 
     def cmd(self) -> str | list[str]:
-        self._assert_syncs_true()
         exp = self.experiment_context
         # Path A (scripted): drop stdio so the parser emits serial-on-telnet via get_stdio().
         use_stdio = not bool(exp.interaction_script)
         parser = QemuCommonArgParser(exp, use_stdio=use_stdio)
 
-        if not self.vanilla:
-            load_cmd = wrap_with_gdb(
-                f"./qemu-system-aarch64 {parser.get_qemu_base_args()}",
-                exp.use_gdb,
-                interactive_tmux=exp.interactive_tmux,
-            )
-        else:
-            load_cmd = (
-                f"./vanilla-qemu-system-aarch64 "
-                f"{parser.get_qemu_base_args()} < /dev/null"
-            )
+        load_cmd = wrap_with_gdb(
+            f"./qemu-system-aarch64 {parser.get_qemu_base_args()}",
+            exp.use_gdb,
+            interactive_tmux=exp.interactive_tmux,
+        )
 
         if not exp.interaction_script:
-            # WormCache/src/parameter.rss
             return [
                 f"cd {exp.get_experiment_folder_address()}/run",
                 load_cmd,

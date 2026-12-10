@@ -27,9 +27,3 @@ cfg/
 experiments/
 *.qcow2
 tmp_results/
-multi-node-dc/
-multi-node-experiments/
-multi-node-scripts/
-multi-node-web-search/
-multi-node-web-search_virtio/
-.venv/

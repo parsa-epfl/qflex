@@ -2,7 +2,7 @@
 exec qflex commands inside it, and (in the heavyweight case) run a real QEMU boot.
 
 Enabled by default (provided docker is reachable + the qflex image is local).
-Set `QFLEX_SKIP_REAL_RUN=1` to disable. The bootstrap snapshot these tests
+Opt in with `QFLEX_REAL_RUN_TESTS=1`. The bootstrap snapshot these tests
 loadvm from is created by tests/test_real_runs_init.py, gated separately by
 `QFLEX_INIT_TEST=1` — see that file's docstring.
 
@@ -25,7 +25,7 @@ from .conftest import (
 )
 
 pytestmark = [
-    pytest.mark.skipif(_real_run_disabled(), reason="QFLEX_SKIP_REAL_RUN is set"),
+    pytest.mark.skipif(_real_run_disabled(), reason="set QFLEX_REAL_RUN_TESTS=1 to run the real-run tests"),
     pytest.mark.skipif(not _docker_available(), reason="docker daemon not reachable"),
     pytest.mark.skipif(not _qflex_image_present(),
                        reason="ghcr.io/parsa-epfl/qflex image not present locally; "

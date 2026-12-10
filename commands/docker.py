@@ -63,8 +63,10 @@ class DockerStarter(Executor):
                  start_directory: str = None,
                  background: bool = False,
                  container_name: str = DEFAULT_CONTAINER_NAME,
-                 image_version: str = None):
+                 image_version: str = None,
+                 dev: bool = False):
         self.debug = debug
+        self.dev = dev
         self.worm = worm
         self.version = image_version if image_version is not None else get_version()
         self.docker_image_name = f"ghcr.io/parsa-epfl/qflex:{get_docker_image_name(debug=self.debug, worm=self.worm)}-{self.version}"
@@ -112,7 +114,6 @@ class DockerStarter(Executor):
         assert os.path.exists(f'{cwd}/collect.py'), "collect.py file not found in the current directory."
         assert os.path.exists(f'{cwd}/training_model.py'), "training_model.py file not found in the current directory."
         assert os.path.exists(f'{cwd}/training_by_asid.py'), "training_by_asid.py file not found in the current directory."
-        assert os.path.exists(f'{cwd}/run_partitions.sh'), "run_partitions.sh file not found in the current directory."
         
         micro_scripts = ''
         if os.path.exists(f'{cwd}/micro_scripts'):
@@ -125,6 +126,12 @@ class DockerStarter(Executor):
         tests_mount = ''
         if os.path.exists(f'{cwd}/tests'):
             tests_mount = f'-v {cwd}/tests:/home/dev/qflex/tests '
+
+        # --dev: the host's submodule sources and build files shadow the image's copies (rebuild in place with make).
+        dev_mounts = ''
+        if self.dev:
+            dev_mounts = ' '.join(f'-v {cwd}/{d}:/home/dev/qflex/{d}' for d in
+                                  ('flexus', 'fw-qemu', 'timing-qemu', 'qemu-pdes', 'WormCache', 'Makefile', 'requirements.txt'))
 
         # Background mode: detach + name the container + keep it alive so subsequent
         # `./dep exec` calls land inside the same container. tail -f /dev/null is the
@@ -143,7 +150,6 @@ class DockerStarter(Executor):
         dns_parts += [f"--dns-search {dom}" for dom in host_dns_search]
         dns_flags = " ".join(dns_parts)
 
-        # TODO remove unecessary mounts including .sh ones and micro_scripts
         # TODO make shared memory size equal to 512 * number of partitions
         return f"""
         docker run {attach_flags} --entrypoint /bin/bash \
@@ -153,30 +159,15 @@ class DockerStarter(Executor):
         -v {cwd}/typer_inputs:/home/dev/qflex/typer_inputs \
         -v {cwd}/dep_injection:/home/dev/qflex/dep_injection \
         -v {cwd}/commands:/home/dev/qflex/commands \
-        -v {cwd}/flexus:/home/dev/qflex/flexus \
         {qflex_args} \
         -v {cwd}/partition.py:/home/dev/qflex/partition.py \
-        -v {cwd}/run_partitions.sh:/home/dev/qflex/run_partitions.sh \
         -v {cwd}/result.py:/home/dev/qflex/result.py \
-        -v {cwd}/Makefile:/home/dev/qflex/Makefile \
-        -v {cwd}/multi-node-scripts/:/home/dev/qflex/multi-node-scripts \
-        -v {cwd}/fw-qemu/:/home/dev/qflex/fw-qemu \
-        -v {cwd}/timing-qemu/:/home/dev/qflex/timing-qemu \
-        -v {cwd}/qemu-pdes/:/home/dev/qflex/qemu-pdes \
-        -v {cwd}/multi-node-web-search/:/home/dev/qflex/multi-node-web-search \
-        -v {cwd}/WormCache:/home/dev/qflex/WormCache \
-        -v {cwd}/clean_up.sh:/home/dev/qflex/clean_up.sh\
-        -v {cwd}/multi-node-experiments:/home/dev/qflex/multi-node-experiments \
-        -v {cwd}/multi-node-web-search_virtio/:/home/dev/qflex/multi-node-web-search_virtio \
-        -v {cwd}/multi-node-dc:/home/dev/qflex/multi-node-dc \
-        -v {cwd}/experiments:/home/dev/qflex/experiments \
         -v {cwd}/conf:/home/dev/qflex/conf \
         -v {cwd}/qflex:/home/dev/qflex/qflex \
-        -v {cwd}/result.py:/home/dev/qflex/result.py \
         -v {cwd}/collect.py:/home/dev/qflex/collect.py \
         -v {cwd}/compare.py:/home/dev/qflex/compare.py \
         -v {cwd}/result_new.py:/home/dev/qflex/result_new.py \
-        -v {cwd}/requirements.txt:/home/dev/qflex/requirements.txt \
+        {dev_mounts} \
         {sample_scripts} \
         {tests_mount} \
         -v {cwd}/training_model.py:/home/dev/qflex/training_model.py \

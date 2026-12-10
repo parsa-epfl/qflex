@@ -170,7 +170,6 @@ class ExperimentContext(BaseModel):
     loadvm_name: str = Field(default="", description="Name of the loadvm to use in QEMU, optional")
     prebuilt_workload: str = Field(default="", description="ID of a prebuilt workload (e.g. 16c/dc) to start the experiment from, see ./qflex image list.")
     use_gdb: bool = Field(default=False, description="Wrap the qemu invocation in `gdb -ex run --args ...`. Defaults to False so leaves run qemu directly and don't depend on gdb's interactive prompt handling on segfault; opt in (e.g. in a debug YAML) when you actually want the gdb wrap.")
-    binaries_folder: str = Field(default="", description="Folder holding qemu-system-aarch64 (FW/parallel) and vanilla-qemu-system-aarch64 (timing) that override the ./*-saved/build/ binaries in run/. Written per label by `make stash-build`; empty = use the -saved trees.")
     extra_qemu_args: str = Field(default="", description="Verbatim extra arguments appended to the qemu command line of every phase (e.g. '-d nochain,int' for an interrupt trace). Empty = unchanged cmdline.")
     pdes_nic_opts: str = Field(default="", description="Verbatim options appended to every PDES virtio-net-pci -device clause (e.g. ',ioeventfd=off,tx=timer,x-txtimer=0' to make TX handling virtual-time exact). Empty = unchanged.")
     image_address: str = Field(default="", description="Full address of the image to use. Set up during initialization based on other parameters.")
@@ -494,13 +493,6 @@ class ExperimentContext(BaseModel):
             # TODO add checks for when cp fails
             os.system(f"cp -u {src} {link_address}")
         os.system(f"cp -u {BXDB_CLI} {self.get_experiment_folder_address()}/bin/bxdb")
-        # Explicit binary set wins regardless of mtime, but only when it differs: rewriting a binary that
-        # parallel partitions are executing gives them ETXTBSY. A missing file must fail here, not fall back.
-        if self.binaries_folder:
-            for basename in ("qemu-system-aarch64", "vanilla-qemu-system-aarch64"):
-                src = f"{self.binaries_folder}/{basename}"
-                assert os.path.exists(src), f"binaries_folder has no {basename}: {src}"
-                os.system(f"cmp -s {src} {self.get_experiment_folder_address()}/run/{basename} || cp -f {src} {self.get_experiment_folder_address()}/run/{basename}")
         # TODO turn WormCache address into a parameter
         # WormCache is the FW-only plugin (not used in the timing phase), so materialise it once
         # at node level — timing partition/idx leaves don't need it and must not re-copy it per idx.
@@ -707,7 +699,6 @@ def create_experiment_context(
     use_image_directly: Annotated[bool, Field(description="Whether to use the image directly from the image folder or copy it to the experiment folder.")] = False,
     loadvm_name: Annotated[str, Field(description="Name of the loadvm to use in QEMU, optional.")] = "",
     use_gdb: Annotated[bool, Field(description="Wrap the qemu invocation in `gdb -ex run --args ...`. Defaults to False — qemu runs directly; opt in when you actually want the gdb wrap.")] = False,
-    binaries_folder: Annotated[str, Field(description="Folder with qemu-system-aarch64 + vanilla-qemu-system-aarch64 that override the ./*-saved/build/ binaries (parity harness: `make stash-build LABEL=...`). Empty = use the -saved trees.")] = "",
     extra_qemu_args: Annotated[str, Field(description="Verbatim extra qemu arguments appended to every phase's qemu command line (e.g. '-d nochain,int'). Empty = unchanged.")] = "",
     pdes_nic_opts: Annotated[str, Field(description="Verbatim options appended to every PDES virtio-net-pci -device clause (e.g. ',ioeventfd=off,tx=timer,x-txtimer=0'). Empty = unchanged.")] = "",
     working_folder: Annotated[str, Field(description="Working folder of qflex: experiments are created in <working_folder>/experiments (and images are kept in <working_folder>/images unless image_folder is set).")] = ".",
@@ -878,7 +869,6 @@ def create_experiment_context(
         loadvm_name=loadvm_name,
         prebuilt_workload=prebuilt_workload,
         use_gdb=use_gdb,
-        binaries_folder=binaries_folder,
         extra_qemu_args=extra_qemu_args,
         pdes_nic_opts=pdes_nic_opts,
         all_phantom_cores=all_phantom_cores,

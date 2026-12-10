@@ -180,9 +180,9 @@ See [tests/realrun/multi.yaml](tests/realrun/multi.yaml) for the canonical YAML,
 ## Operational gotchas
 
 - **Master must boot first.** Otherwise non-master nodes will silently reuse stale shm rings from a previous run. Enforced in Python now via the `wait_for_nodes` sentinel mechanism above; the master's leaf touches its `.started` sentinel before any waiter can proceed.
-- **`--shm-size=128g` and `--pid=host`** on the parent's docker run are required for multi-node. Smaller shm = silent breakage.
-- **After a crash, run `./clean_up.sh`** before retrying — it removes `/dev/shm/pdes*` and kills lingering qemu processes.
-- **One `./qflex` invocation per phase, all nodes.** Use a multi-node YAML (see [tests/realrun/multi.yaml](tests/realrun/multi.yaml)) and the executor fans out automatically. The legacy `./qflex multi` ([commands/multinode.py](commands/multinode.py)) is a single-node `gdb --args ./qemu-system-aarch64 ...` wrapper — kept for one-off debugging, but the dispatch path is the recommended way.
+- **`--shm-size=64g` and `--pid=host`** on the parent's docker run are required for multi-node. Smaller shm = silent breakage.
+- **After a crash, kill the experiment's leftover qemu processes by PID** before retrying (never a blanket `pkill qemu-system-aarch64`: the container shares the host PID namespace); the master removes stale `/dev/shm/pdes*` rings when it starts.
+- **One `./qflex` invocation per phase, all nodes.** Use a multi-node YAML (see [tests/realrun/multi.yaml](tests/realrun/multi.yaml)) and the executor fans out automatically.
 - **e1000 vs virtio-net-pci.** virtio-net-pci is cheaper — less I/O work simulated/emulated. Pick e1000 for higher fidelity, virtio for speed.
 - **`sync` is a bool in `nics`;** only the deprecated `syncs_list` spelling takes `'true'` / `'false'` strings.
 - **MAC addresses are derived from `node_number`.** `setup_nic_args()` in [commands/config.py](commands/config.py): `mac=52:54:00:aa:bb:<node_number*10 + i>` — guarantees uniqueness across nodes for up to 10 NICs per node.

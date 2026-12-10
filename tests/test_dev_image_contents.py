@@ -5,7 +5,7 @@ Each test asserts one image-baked invariant and is independent of the others —
 if one regresses we want to see exactly which fix dropped out.
 
 Same gate as tests/test_real_runs.py: enabled by default; set
-QFLEX_SKIP_REAL_RUN=1 to disable, plus docker reachable + qflex image local.
+QFLEX_REAL_RUN_TESTS=1 to enable, plus docker reachable + qflex image local.
 Reuses the session-scoped `dev_container` fixture from tests/conftest.py so
 every assertion runs against the same long-lived container.
 """
@@ -26,7 +26,7 @@ from commands.docker import _read_host_dns
 _HOST_DNS_SERVERS, _HOST_DNS_SEARCH = _read_host_dns()
 
 pytestmark = [
-    pytest.mark.skipif(_real_run_disabled(), reason="QFLEX_SKIP_REAL_RUN is set"),
+    pytest.mark.skipif(_real_run_disabled(), reason="set QFLEX_REAL_RUN_TESTS=1 to run the real-run tests"),
     pytest.mark.skipif(not _docker_available(), reason="docker daemon not reachable"),
     pytest.mark.skipif(not _qflex_image_present(),
                        reason="ghcr.io/parsa-epfl/qflex image not present locally; "

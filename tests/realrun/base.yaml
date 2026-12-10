@@ -10,7 +10,8 @@ _leaf_defaults:
   check_period_quantum_coeff: 5
   workload_name: data-caching
   population_seconds: 5
-  image_folder: /mnt/sdc/testing/
-  working_folder: /mnt/sdc/testing/
+  # per-site paths: override with QFLEX_IMAGE_FOLDER / QFLEX_WORKING_FOLDER in the environment
+  image_folder: ${oc.env:QFLEX_IMAGE_FOLDER,/mnt/sdc/testing/}
+  working_folder: ${oc.env:QFLEX_WORKING_FOLDER,/mnt/sdc/testing/}
   image_name: root-single-node.qcow2
   use_image_directly: true
