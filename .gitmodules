@@ -9,7 +9,7 @@
 [submodule "WormCache"]
 	path = WormCache
 	url = https://github.com/parsa-epfl/WormCache.git
-	branch = unstable
+	branch = develop
 [submodule "fw-qemu"]
 	path = fw-qemu
 	url = https://github.com/parsa-epfl/p-qemu.git
