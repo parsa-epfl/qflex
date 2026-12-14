@@ -8,7 +8,7 @@ _leaf_defaults:
   is_parallel: false
   network: none
   population_seconds: 10
-  memory_gb: 32
+  memory_gb: 64
   workload_name: web-serving
   # per-site paths: override with QFLEX_IMAGE_FOLDER / QFLEX_WORKING_FOLDER in the environment
   image_folder: ${oc.env:QFLEX_IMAGE_FOLDER,/mnt/sdc/multi-node/image-1c/wsv/}

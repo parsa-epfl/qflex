@@ -10,7 +10,7 @@ components:
     doubled_vcpu: true
     original_image_name: root.qcow2
     image_name: root-single.qcow2
-    memory_gb: 64
+    memory_gb: 128
 
 
 boot:

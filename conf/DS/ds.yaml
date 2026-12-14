@@ -8,7 +8,7 @@ components:
     _base_: _leaf_defaults
     experiment_name: data-serving-single-node-0
     doubled_vcpu: true
-    memory_gb: 64
+    memory_gb: 128
     original_image_name: root.qcow2
     image_name: root-single.qcow2
 
