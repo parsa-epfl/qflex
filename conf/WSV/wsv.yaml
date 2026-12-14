@@ -1,0 +1,36 @@
+extends: WSV_base
+
+_leaf_defaults:
+  partition_count: 46
+
+components:
+  experiment_context:
+    _base_: _leaf_defaults
+    experiment_name: web-serving-single-node-0
+    doubled_vcpu: true
+    original_image_name: root.qcow2
+    image_name: root-single.qcow2
+    memory_gb: 128
+
+
+boot:
+  components:
+    experiment_context:
+      interaction_script: /home/dev/qflex/conf/WSV/expects/boot_savevm_booted_single.exp
+
+load:
+  components:
+    experiment_context:
+      interaction_script: /home/dev/qflex/conf/WSV/expects/load_savevm_loaded_single.exp
+      loadvm_name: booted
+
+initialize:
+  components:
+    experiment_context:
+      loadvm_name: loaded
+
+
+fw:
+  components:
+    experiment_context:
+      loadvm_name: init_warmed

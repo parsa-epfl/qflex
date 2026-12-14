@@ -3,7 +3,7 @@ from pydantic import BaseModel, Field
 # Starting IPC estimates, used in core_info.csv until `./qflex train` fits the IPC model.
 DEFAULT_IPC = 2.0
 DEFAULT_PHANTOM_IPC = 4.0
-# Name of the group holding the client vCPUs added by --double-cores (simulated as phantom CPUs in Flexus).
+# Name of the group holding the client vCPUs added by doubled_vcpu (simulated as phantom CPUs in Flexus).
 PHANTOM = "phantom"
 
 
@@ -20,6 +20,14 @@ class CoreGroup(BaseModel):
 
     def core_list(self) -> list[int]:
         return parse_core_range(self.cores)
+
+    @classmethod
+    def from_cli(cls, s: str) -> dict:
+        """CLI spelling of one group: name:cores[:ipc], e.g. dc:0-7:0.6 (IPC defaults: 2, phantom 4)."""
+        name, cores, *ipc = s.split(":")
+        default = DEFAULT_PHANTOM_IPC if name == PHANTOM else DEFAULT_IPC
+        # a plain dict so the value also survives the OmegaConf merge of YAML + CLI overrides; the factory builds the model
+        return cls(name=name, cores=cores, ipc=float(ipc[0]) if ipc else default).model_dump()
 
 
 class Workload(BaseModel):
@@ -44,39 +52,41 @@ class Workload(BaseModel):
 
 def parse_groups(text: str) -> list[CoreGroup]:
     """ "dc:0-7:0.6,ws:8-15:4.2,phantom:16-31:4" -> groups; the IPC is optional."""
-    groups = []
-    for item in text.split(","):
-        name, cores, *ipc = item.strip().split(":")
-        default = DEFAULT_PHANTOM_IPC if name == PHANTOM else DEFAULT_IPC
-        groups.append(CoreGroup(name=name, cores=cores, ipc=float(ipc[0]) if ipc else default))
-    return groups
+    return [CoreGroup(**CoreGroup.from_cli(item.strip())) for item in text.split(",")]
 
 
-def default_groups(name: str, core_count: int, doubled_vcpu: bool) -> list[CoreGroup]:
-    """One group over the measured cores, plus the phantom group with --double-cores."""
+def default_groups(name: str, core_count: int, doubled_vcpu: bool, all_phantom: bool = False) -> list[CoreGroup]:
+    """One group over the measured cores, plus the phantom group with doubled_vcpu; an all-phantom node is one phantom group."""
+    if all_phantom:
+        return [CoreGroup(name=PHANTOM, cores=f"0-{core_count - 1}", ipc=DEFAULT_PHANTOM_IPC)]
     groups = [CoreGroup(name=name, cores=f"0-{core_count - 1}", ipc=DEFAULT_IPC)]
     if doubled_vcpu:
         groups.append(CoreGroup(name=PHANTOM, cores=f"{core_count}-{2 * core_count - 1}", ipc=DEFAULT_PHANTOM_IPC))
     return groups
 
 
-def validate_groups(groups: list[CoreGroup], core_count: int, doubled_vcpu: bool):
+def validate_groups(groups: list[CoreGroup], core_count: int, doubled_vcpu: bool, all_phantom: bool = False):
     measured = sorted(core for g in groups if g.name != PHANTOM for core in g.core_list())
     phantom = sorted(core for g in groups if g.name == PHANTOM for core in g.core_list())
-    expected_phantom = list(range(core_count, 2 * core_count)) if doubled_vcpu else []
     described = ", ".join(f"{g.name}:{g.cores}" for g in groups)
+    if any(g.ipc <= 0 for g in groups):
+        raise ValueError(f"Error: the IPC of every group must be positive ({described}).")
+    if all_phantom:
+        # all_phantom_cores: every vCPU is phantom, no measured group.
+        if measured or phantom != list(range(core_count)):
+            raise ValueError(f"Error: an all_phantom_cores node needs exactly one phantom group over the cores 0-{core_count - 1} (groups: {described}).")
+        return
+    expected_phantom = list(range(core_count, 2 * core_count)) if doubled_vcpu else []
     # The phantom group is checked first: a misplaced one would otherwise surface as a measured-core error.
     second_half = f"{core_count}-{2 * core_count - 1}"
     if phantom != expected_phantom:
         if not doubled_vcpu:
-            raise ValueError(f"Error: a phantom group needs --double-cores (groups: {described}).")
+            raise ValueError(f"Error: a phantom group needs doubled_vcpu (groups: {described}).")
         if not phantom:
-            raise ValueError(f"Error: --double-cores needs a phantom group on the second half of the vCPUs, {PHANTOM}:{second_half} (groups: {described}).")
+            raise ValueError(f"Error: doubled_vcpu needs a phantom group on the second half of the vCPUs, {PHANTOM}:{second_half} (groups: {described}).")
         raise ValueError(f"Error: the phantom group must be the second half of the vCPUs, {second_half} (groups: {described}).")
     if measured != list(range(core_count)):
         raise ValueError(f"Error: the measured groups must cover the cores 0-{core_count - 1} exactly once (groups: {described}).")
-    if any(g.ipc <= 0 for g in groups):
-        raise ValueError(f"Error: the IPC of every group must be positive ({described}).")
 
 
 def create_workload(
@@ -85,10 +95,11 @@ def create_workload(
     core_count: int,
     doubled_vcpu: bool,
     population_seconds: float | None,
+    all_phantom: bool = False,
 ) -> Workload:
     if groups is None:
-        groups = default_groups(workload_name, core_count, doubled_vcpu)
-    validate_groups(groups, core_count, doubled_vcpu)
+        groups = default_groups(workload_name, core_count, doubled_vcpu, all_phantom)
+    validate_groups(groups, core_count, doubled_vcpu, all_phantom)
     return Workload(
         name=workload_name,
         groups=groups,

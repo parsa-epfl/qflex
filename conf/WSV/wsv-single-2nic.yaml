@@ -1,0 +1,33 @@
+extends: wsv
+
+# Single-node WSV whose guest has TWO PDES NICs wired to each other: NIC 0 <-> NIC 1 of this same node 0. The
+# faban client (own network namespace on NIC 1) reaches the web server (NIC 0, 192.168.100.1:8443) over the PDES
+# wire instead of the guest loopback; db and memcached stay on 127.0.0.1 next to the web server. See
+# expects/load_savevm_loaded_single_2nic.exp. Own copy of the `wsv` disk.
+# Rings: pdes_0n0_to_0n1 / pdes_0n1_to_0n0 (pdes_<node>n<nic>_to_<peer>n<peer_nic>).
+components:
+  experiment_context:
+    _base_: _leaf_defaults
+    experiment_name: web-serving-single-node-2nic-0
+    image_name: root-single-2nic.qcow2
+    node_number: 0
+    nics:
+      - {peer_node: 0, peer_nic: 1, dev: virtio-net-pci, latency_ns: 100000, sync: true}
+      - {peer_node: 0, peer_nic: 0, dev: virtio-net-pci, latency_ns: 100000, sync: true}
+    pdes_nic_opts: ",ioeventfd=off,tx=timer,x-txtimer=0"
+    # PDES's own per-link tx/rx accounting, one line per link at every savevm and at exit (zero cost when off).
+    extra_qemu_args: "-trace enable=pdes_link_stats"
+
+# boot: high latency, no sync (the multi-node boot convention); no need for link statistics.
+boot:
+  components:
+    experiment_context:
+      nics:
+        - {peer_node: 0, peer_nic: 1, dev: virtio-net-pci, latency_ns: 1000000, sync: false}
+        - {peer_node: 0, peer_nic: 0, dev: virtio-net-pci, latency_ns: 1000000, sync: false}
+      extra_qemu_args: ""
+
+load:
+  components:
+    experiment_context:
+      interaction_script: /home/dev/qflex/conf/WSV/expects/load_savevm_loaded_single_2nic.exp

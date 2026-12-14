@@ -1,0 +1,65 @@
+extends: WSV_base
+
+components:
+  experiment_context:
+    _base_: _leaf_defaults
+    experiment_name: web-serving-multi-node-0
+    _deps_:
+      sub_experiments:
+        - name: node_0
+        - name: node_1
+
+  experiment_context_node_0:
+    _base_: _leaf_defaults
+    _name_: node_0
+    experiment_name: web-serving-node-0-0
+    node_number: 0
+    nics: [{peer_node: 1, peer_nic: 0, dev: virtio-net-pci, latency_ns: 100000, sync: true}]
+    image_name: root-multi-node-0.qcow2
+
+  experiment_context_node_1:
+    _base_: _leaf_defaults
+    _name_: node_1
+    experiment_name: web-serving-node-1-0
+    node_number: 1
+    nics: [{peer_node: 0, peer_nic: 0, dev: virtio-net-pci, latency_ns: 100000, sync: true}]
+    wait_for_nodes: [0]
+    # Phantom-only node: from FW onward it runs a plain parallel qemu (no worm
+    # warming, no Flexus); every core advances at the phantom IPC via core_info.csv.
+    all_phantom_cores: true
+    multi_modal: false
+    image_name: root-multi-node-1.qcow2
+
+# Boot relaxes the wire (high latency, sync off); other phases keep the per-leaf
+# defaults. Scoped to the per-leaf components so the unnamed group context
+# (which has no neighbours) doesn't get the override at all.
+boot:
+  components:
+    experiment_context_node_0:
+      nics: [{peer_node: 1, peer_nic: 0, dev: virtio-net-pci, latency_ns: 1000000, sync: false}]
+      interaction_script: /home/dev/qflex/conf/WSV/expects/boot_savevm_booted_master.exp
+    experiment_context_node_1:
+      nics: [{peer_node: 0, peer_nic: 0, dev: virtio-net-pci, latency_ns: 1000000, sync: false}]
+      interaction_script: /home/dev/qflex/conf/WSV/expects/boot_savevm_booted_wait.exp
+
+load:
+  components:
+    experiment_context_node_0:
+      interaction_script: /home/dev/qflex/conf/WSV/expects/load_savevm_loaded_master.exp
+      loadvm_name: booted
+    experiment_context_node_1:
+      interaction_script: /home/dev/qflex/conf/WSV/expects/load_savevm_loaded_wait.exp
+      loadvm_name: booted
+
+
+initialize:
+  _leaf_defaults:
+    loadvm_name: loaded
+
+
+fw:
+  _leaf_defaults:
+    loadvm_name: init_warmed
+
+
+

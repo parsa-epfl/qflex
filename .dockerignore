@@ -4,6 +4,8 @@ WormCache/target/
 fw-qemu/.git/
 timing-qemu/.git/
 bxdb/.git/
+flexus/.git
+qemu-pdes/.git
 bxdb/target/
 replica/.git/
 replica/
@@ -14,13 +16,19 @@ include flexus/.gitignore
 include timing-qemu/.gitignore
 
 out/
-qemu-*
+timing-qemu-saved/
+fw-qemu-saved/
+timing-qemu/build/
+fw-qemu/build/
 Dockerfile
 images/
 .github/
 __pycache__/
+.vscode/
+**/.pytest_cache/
+**/CMakeUserPresets.json
+.venv/
 cfg/
 experiments/
 *.qcow2
 tmp_results/
-.venv/

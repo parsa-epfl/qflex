@@ -1,0 +1,14 @@
+# Keep in sync with pyproject.toml (dependencies + the dev group).
+jinja2
+pydantic
+typer
+omegaconf>=2.3
+injector>=0.21
+libtmux
+tqdm
+numpy
+pandas
+plotille
+rich
+scipy
+pytest

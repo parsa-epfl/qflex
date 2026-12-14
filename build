@@ -64,7 +64,7 @@ export PROFILE="$BUILD_TYPE"
 
 case "$TARGET" in
     docker)
-        docker buildx build -t "parsa/qflex-${BUILD_TYPE}:latest" --build-arg MODE="${BUILD_TYPE}" .
+        exec ./dep build-docker $([ "$BUILD_TYPE" = debug ] && echo --debug)
         ;;
     cq|qemu|q)
         exec just timing-qemu

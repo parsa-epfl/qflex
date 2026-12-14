@@ -53,7 +53,7 @@ _build-env:
 bxdb: _build-env
     cargo build --manifest-path bxdb/Cargo.toml -p bxdb-core -p bxdb-util --release
 
-# With `mem`, the simulator is built for that many memory controllers and copied to out/kraken/mem<mem>/.
+# With `mem`, the simulator is built for that many memory controllers and copied to kraken_out/mem<mem>/ (what qflex reads).
 # Build a Flexus simulator (knottykraken by default).
 flexus sim="knottykraken" mem="":
     #!/usr/bin/env bash
@@ -83,33 +83,36 @@ flexus sim="knottykraken" mem="":
         lib="$build_dir/lib{{sim}}.so"
     fi
     if [ -n "{{mem}}" ]; then
-        mkdir -p out/kraken/mem{{mem}}
-        cp "$lib" out/kraken/mem{{mem}}/
+        mkdir -p kraken_out/mem{{mem}}
+        cp "$lib" kraken_out/mem{{mem}}/
     fi
 
 # Memory controller counts the simulators are built for, covering 1 and 8 (1), 2 and 16 (2), 4 and 32 (4),
 # 48 (6) and 64 (8) cores. Must match MEMORY_CONTROLLER_POSITIONS in commands/config.py.
 kraken_mem_counts := "1 2 4 6 8"
 
-# qflex picks the variant matching the experiment's core count.
-# Build both Flexus simulators for every memory controller count into out/kraken/mem<N>/.
+# qflex picks the variant matching the experiment's core count (same set as KRAKEN_SIMS in the Makefile).
+# Build the three Flexus simulators for every memory controller count into kraken_out/mem<N>/.
 kraken:
     for mem in {{kraken_mem_counts}}; do \
-        for sim in knottykraken semikraken; do {{just_executable()}} flexus $sim $mem; done; \
+        for sim in knottykraken semikraken phantomkraken; do {{just_executable()}} flexus $sim $mem; done; \
     done
 
-# Build timing-qemu (the detailed timing model).
+# qflex copies the qemus from the staged timing-qemu-saved/ and fw-qemu-saved/ trees (see the Makefile's *-qemu-build).
+# Build timing-qemu (the detailed timing model) and stage it in timing-qemu-saved/.
 timing-qemu: bxdb
     cd timing-qemu && ./configure {{qemu_common}} {{timing_flags}} {{ if profile == "debug" { "--enable-debug" } else { "" } }} && make -j{{jobs}}
+    rm -rf timing-qemu-saved && mkdir -p timing-qemu-saved && cp -r timing-qemu/pc-bios timing-qemu-saved/pc-bios && cp -r timing-qemu/build timing-qemu-saved/build
 
-# Build fw-qemu (the functional / warm-up model).
+# Build fw-qemu (the functional / warm-up model) and stage it in fw-qemu-saved/.
 fw-qemu: bxdb
     cd fw-qemu && ./configure {{qemu_common}} && ninja -C build
+    rm -rf fw-qemu-saved && mkdir -p fw-qemu-saved && cp -r fw-qemu/build fw-qemu-saved/build && cp -r fw-qemu/pc-bios fw-qemu-saved/pc-bios
 
 # Build the whole stack.
 all: bxdb kraken timing-qemu fw-qemu
 
 # Remove generated build outputs.
 clean:
-    rm -rf out bxdb/target timing-qemu/build fw-qemu/build
+    rm -rf out kraken_out timing-qemu-saved fw-qemu-saved bxdb/target timing-qemu/build fw-qemu/build
     rm -rf flexus/build-knottykraken flexus/build-semikraken

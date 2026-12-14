@@ -2,19 +2,21 @@ import glob
 import os
 import re
 import sys
+
 from commands import Executor
 from .config import ExperimentContext
 from .functional_warming import FW_SAMPLE_SIZE_FILE
 
-# Measurement points are taken every INTERVAL uncore cycles (100 us), see templates/run_flexus.sh.j2.
-INTERVAL = 100000
+# Written by result.py in the experiment folder: the sample size that meets the error bound (never smaller than the current one).
+NEXT_SAMPLE_SIZE_FILE = "NEXT_SAMPLE_SIZE"
+RESULT_UNMET_RC = 255   # result.py's exit code when the sampling error bound is not met
 
 
-def find_incomplete_results(experiment_folder: str) -> list[str]:
+def find_incomplete_results(experiment_folder: str, interval: int) -> list[str]:
     """
     Problems that make the sample smaller than functional warming's sample size: checkpoints that produced no
-    result (a failed run_flexus.sh stops its partition), results that stop early, and checkpoints that were never
-    created. Empty when every requested checkpoint was simulated to the end.
+    result (a failed idx stops its partition), results that stop early, and checkpoints that were never created.
+    Empty when every requested checkpoint was simulated to the end.
     """
     run = f"{experiment_folder}/run"
     checkpoints = {}  # index -> partition
@@ -25,7 +27,7 @@ def find_incomplete_results(experiment_folder: str) -> list[str]:
     for folder in glob.glob(f"{run}/partition_*/result_*"):
         index = int(os.path.basename(folder).removeprefix("result_"))
         points = [int(m.group(1)) for log in glob.glob(f"{folder}/all.measurement.*.log")
-                  if (m := re.fullmatch(r"all\.measurement\.(\d+)\.log", os.path.basename(log))) and int(m.group(1)) % INTERVAL == 0]
+                  if (m := re.fullmatch(r"all\.measurement\.(\d+)\.log", os.path.basename(log))) and int(m.group(1)) % interval == 0]
         last_points[index] = max(points, default=0)
 
     def where(indices: list[int]) -> str:
@@ -47,6 +49,15 @@ def find_incomplete_results(experiment_folder: str) -> list[str]:
         problems.append(f"{len(short)} results stop before cycle {expected}: {where(short)}")
     return problems
 
+
+def read_next_sample_size(leaf: ExperimentContext) -> int:
+    path = f"{leaf.get_experiment_folder_address()}/{NEXT_SAMPLE_SIZE_FILE}"
+    if not os.path.exists(path):
+        raise RuntimeError(f"{NEXT_SAMPLE_SIZE_FILE} not found at {path}; did the result step run?")
+    with open(path) as f:
+        return int(f.read().strip())
+
+
 def backup_and_replace_core_info(new_core_info: str) -> list[str]:
     """
     Shell steps that back up cfg/core_info.csv with a timestamp and replace it with new_core_info.
@@ -64,92 +75,102 @@ def backup_and_replace_core_info(new_core_info: str) -> list[str]:
     ]
 
 
+def measured_unit(exp: ExperimentContext) -> tuple[int, int]:
+    """(start interval, interval count) of the measurement window in units of stat_interval_cycles."""
+    if exp.full_timing:   # one mean over every dumped window after the detailed-warming prefix
+        points = len(glob.glob(f"{exp.get_experiment_folder_address()}/run/partition_0/result_0/all.measurement.0*.log"))
+        return exp.warming_ratio, points - exp.warming_ratio
+    return exp.warming_ratio, exp.measurement_ratio
+
+
+def window_flags(exp: ExperimentContext) -> str:
+    """result.py / compare.py flags selecting the measurement window, core groups and error bound of an experiment."""
+    start, count = measured_unit(exp)
+    core_groups_arg = f'--core-groups "{exp.workload.core_groups_arg()}"' if exp.workload.core_groups_arg() else ""
+    return f"--unit-size {count} --start-interval {start} {core_groups_arg} --error {exp.acceptable_error}"
+
+
 class RunResultCommand(Executor):
     """
-    Collects the detailed simulation results into timing.csv and analyzes the sampling error.
-    Writes NEXT_SAMPLE_SIZE and exits with 255 if the sampling error bound is not met.
-    Does not modify core_info.csv.
+    Collects the detailed simulation results into timing.csv (collect.py) and analyzes the sampling error of
+    every measured core group (result.py): writes NEXT_SAMPLE_SIZE in the experiment folder. The measured unit is
+    the `measurement_ratio` intervals after the `warming_ratio` warming intervals of run-partition.
+    An unmet error bound is reported, not treated as a failed phase (the CLI exits 255, see `qflex result`).
+    Does not modify core_info.csv; use `train` for that.
     """
 
-    def __init__(self,
-                 experiment_context: ExperimentContext,
-                 unit_size: int = 1,
-                 index: int = 2,
-                 core_groups: str = "",
-                 confidence: float = 95.0,
-                 error: float = 0.05,
-                 plot: bool = True,
-                 allow_incomplete: bool = False):
+    def __init__(self, experiment_context: ExperimentContext, allow_incomplete: bool = False):
         self.experiment_context = experiment_context
-        self.experiment_folder = self.experiment_context.get_experiment_folder_address()
-        self.unit_size = unit_size
-        self.index = index
-        self.core_groups = core_groups
-        self.confidence = confidence
-        self.error = error
-        self.plot = plot
-        assert os.path.exists(f"{self.experiment_folder}/result.py"), "Error: result.py not found. Make sure initialization command has been run."
-        assert os.path.exists(f"{self.experiment_folder}/collect.py"), "Error: collect.py not found. Make sure initialization command has been run."
-        assert os.path.exists(f"{self.experiment_folder}/run/partition_0"), "Error: no partitions found. Make sure the partition and run-partition commands have been run."
-        problems = find_incomplete_results(self.experiment_folder)
+        self.allow_incomplete = allow_incomplete
+
+    def cmd(self) -> str | list[str]:
+        exp = self.experiment_context
+        # Fully-phantom node ran no detailed model, so it has no result_<idx>/measurement output to aggregate.
+        if exp.all_phantom_cores:
+            return [f'echo "[result] skipping fully-phantom node {exp.node_number} (no measurement output)"']
+        # Preconditions are checked at run time (not __init__) so the executor can be constructed for a group
+        # context where leaf artifacts don't exist yet.
+        folder = exp.get_experiment_folder_address()
+        for script in ("result.py", "collect.py"):
+            assert os.path.exists(f"{folder}/{script}"), f"Error: {script} not found. Make sure initialization command has been run."
+        assert os.path.exists(f"{folder}/run/partition_0"), "Error: no partitions found. Make sure the partition and run-partition commands have been run."
+        problems = find_incomplete_results(folder, exp.stat_interval_cycles)
         if problems:
             message = ("the sample is incomplete:\n" + "\n".join(f"  - {p}" for p in problems)
-                       + f"\nCheck run/partition_<i>/log and err of the partitions listed above, in {self.experiment_folder}/run.")
-            if not allow_incomplete:
+                       + f"\nCheck run/partition_<i>/log and err of the partitions listed above, in {folder}/run.")
+            if not self.allow_incomplete:
                 raise RuntimeError(f"Error: {message}\nFix the failures and run them again, or pass --allow-incomplete to analyze the results anyway.")
             print(f"Warning: {message}", file=sys.stderr)
 
-    def cmd(self) -> str | list[str]:
-        core_groups_arg = f'--core-groups "{self.core_groups}"' if self.core_groups else ""
         return [
-            f"cd {self.experiment_folder}",
+            f"cd {folder}",
             # collect.py walks the current folder for result_* directories, so run it in ./run
             "cd ./run",
             f"{sys.executable} ../collect.py",
             "mv ./timing.csv ../timing.csv",
             "cd ..",
             "echo collected detailed simulation results into timing.csv",
-            f"{sys.executable} ./result.py --timing-csv ./timing.csv --unit-size {self.unit_size} --index {self.index} "
-            f"{core_groups_arg} --confidence {self.confidence} --error {self.error} "
-            f"{'--plot' if self.plot else '--no-plot'}",
+            # 255 = bound not met: NEXT_SAMPLE_SIZE is written, the phase itself did its job.
+            f"{sys.executable} ./result.py --timing-csv ./timing.csv {window_flags(exp)}; rc=$?; "
+            f'if [ $rc -eq {RESULT_UNMET_RC} ]; then echo "[result] sampling error bound not met; next sample size in {NEXT_SAMPLE_SIZE_FILE}"; exit 0; fi; exit $rc',
         ]
 
 
 class TrainCommand(Executor):
     """
-    Trains the IPC model from timing.csv (equivalent of train.sh):
-      1. per-ASID models -> asid_info.csv, copied to run/asid_info.csv (skipped with a warning
-         when there is not enough data)
-      2. per-core-group IPC model -> core_info_ipc_model_new.csv, which replaces cfg/core_info.csv
+    Trains the IPC model from timing.csv (written by `result`):
+      1. per-ASID models -> asid_info.csv, copied to run/asid_info.csv (skipped with a warning when there is not
+         enough data)
+      2. per-core-group IPC model -> core_info_ipc_model_new.csv, which replaces cfg/core_info.csv (backup kept)
+    The training window is the measurement of run-partition: the `measurement_ratio` intervals after `warming_ratio`.
     """
 
-    def __init__(self,
-                 experiment_context: ExperimentContext,
-                 core_groups: str,
-                 interval_index: int = 2,
-                 cycle_range: str = "200000-300000"):
+    def __init__(self, experiment_context: ExperimentContext):
         self.experiment_context = experiment_context
-        self.experiment_folder = self.experiment_context.get_experiment_folder_address()
-        self.core_groups = core_groups
-        self.interval_index = interval_index
-        self.cycle_range = cycle_range
-        assert self.core_groups, "Error: core groups must be set, e.g. \"0-7,8-15\"."
-        for script in ["training_model.py", "training_by_asid.py"]:
-            assert os.path.exists(f"{self.experiment_folder}/{script}"), f"Error: {script} not found. Make sure initialization command has been run."
-        assert os.path.exists(f"{self.experiment_folder}/timing.csv"), "Error: timing.csv not found. Make sure result command has been run."
-        assert os.path.exists(f"{self.experiment_folder}/cfg/core_info.csv"), "Error: cfg/core_info.csv not found. Make sure initialization command has been run."
 
     def cmd(self) -> str | list[str]:
+        exp = self.experiment_context
+        if exp.all_phantom_cores:
+            return [f'echo "[train] skipping fully-phantom node {exp.node_number} (no measurement output)"']
+        folder = exp.get_experiment_folder_address()
+        for script in ("training_model.py", "training_by_asid.py"):
+            assert os.path.exists(f"{folder}/{script}"), f"Error: {script} not found. Make sure initialization command has been run."
+        assert os.path.exists(f"{folder}/timing.csv"), "Error: timing.csv not found. Make sure result command has been run."
+        assert os.path.exists(f"{folder}/cfg/core_info.csv"), "Error: cfg/core_info.csv not found. Make sure initialization command has been run."
+        core_groups = exp.workload.core_groups_arg()
+        assert core_groups, "Error: the workload has no measured core group to train."
+        interval = exp.stat_interval_cycles
+        cycle_range = f"{exp.warming_ratio * interval}-{(exp.warming_ratio + exp.measurement_ratio) * interval}"
         return [
-            f"cd {self.experiment_folder}",
-            f"echo training per-ASID models with cycle range {self.cycle_range}",
-            f"{{ {{ {sys.executable} ./training_by_asid.py ./timing.csv --cycle-range {self.cycle_range} "
+            f"cd {folder}",
+            f"echo training per-ASID models with cycle range {cycle_range}",
+            f"{{ {{ {sys.executable} ./training_by_asid.py ./timing.csv --cycle-range {cycle_range} "
             "&& cp ./asid_info.csv ./run/asid_info.csv "
             "&& echo copied asid_info.csv to run/asid_info.csv; } "
             "|| echo 'WARNING: per-ASID training failed, likely insufficient training data. Keeping the current run/asid_info.csv.'; }",
-            f"echo training IPC model with interval index {self.interval_index} and core groups {self.core_groups}",
+            f"echo training IPC model with interval index {exp.warming_ratio} and core groups {core_groups}",
             "rm -f ./core_info_ipc_model_new.csv",
-            f'{sys.executable} ./training_model.py ./timing.csv {self.interval_index} -c ./cfg/core_info.csv -g "{self.core_groups}"',
+            f'{sys.executable} ./training_model.py ./timing.csv {exp.warming_ratio} -c ./cfg/core_info.csv -g "{core_groups}"',
         ] + backup_and_replace_core_info("./core_info_ipc_model_new.csv") + [
             "echo ready for another round of fw and partitioning",
         ]

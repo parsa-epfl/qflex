@@ -1,5 +1,6 @@
 cfg/
 *.pyc
+.venv/
 checkpoint
 *.log
 build/
@@ -8,6 +9,7 @@ KeenKraken/
 KnottyKraken/
 images/
 qemu-*
+!qemu-pdes
 *-qemu-saved/
 .vscode/
 **/.vscode
@@ -99,7 +101,6 @@ tmp_results/
 # Linker output
 *.ilk
 *.map
-*.exp
 
 # Precompiled Headers
 *.gch

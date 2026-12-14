@@ -1,0 +1,17 @@
+_leaf_defaults:
+  _target_: commands.config.create_experiment_context
+  quantum_size: 1000
+  core_count: 1
+  doubled_vcpu: false
+  llc_size_per_tile_mb: 2
+  is_parallel: true
+  network: none
+  memory_gb: 64
+  check_period_quantum_coeff: 5
+  workload_name: data-caching
+  population_seconds: 5
+  # per-site paths: override with QFLEX_IMAGE_FOLDER / QFLEX_WORKING_FOLDER in the environment
+  image_folder: ${oc.env:QFLEX_IMAGE_FOLDER,/mnt/sdc/testing/}
+  working_folder: ${oc.env:QFLEX_WORKING_FOLDER,/mnt/sdc/testing/}
+  image_name: root-single-node.qcow2
+  use_image_directly: true

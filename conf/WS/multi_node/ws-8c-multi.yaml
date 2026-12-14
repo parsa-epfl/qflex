@@ -1,0 +1,28 @@
+extends: ws-multi
+
+_leaf_defaults:
+  core_count: 4
+  quantum_size: 20000
+  check_period_quantum_coeff: 53
+  is_parallel: true
+
+components:
+  experiment_context:
+    experiment_name: web-search-multi-node-0-8c
+
+  experiment_context_node_0:
+    experiment_name: web-search-node-0-0-8c
+    image_name: root-multi-node-0-8c.qcow2
+    server_cores: "0-3"
+
+  experiment_context_node_1:
+    experiment_name: web-search-node-1-0-8c
+    image_name: root-multi-node-1-8c.qcow2
+    client_cores: "0-3"
+
+load:
+  components:
+    experiment_context_node_0:
+      nics: [{peer_node: 1, peer_nic: 0, dev: virtio-net-pci, latency_ns: 1000000, sync: true}]
+    experiment_context_node_1:
+      nics: [{peer_node: 0, peer_nic: 0, dev: virtio-net-pci, latency_ns: 1000000, sync: true}]

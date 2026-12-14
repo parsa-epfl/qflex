@@ -24,7 +24,7 @@ from rich.table import Table
 from rich.text import Text
 
 INTERVAL = 100000
-FREQ_GHZ = 2
+FREQ_GHZ = None   # core cycles per sys (uncore) cycle, read from timing.csv (core_cycles / sys_cycles)
 
 # Unknown confidence levels fall back to 95%.
 Z_SCORES = {68.0: 1.0, 80.0: 1.28, 85.0: 1.44, 90.0: 1.645, 95.0: 1.96, 98.0: 2.33, 99.0: 2.576, 99.9: 3.291}
@@ -44,12 +44,18 @@ def parse_core_groups(core_groups_str: str) -> list[list[int]]:
     return groups
 
 
-def load_sampling_unit(csv_path: str, unit_size: int, index: int) -> tuple[np.ndarray, np.ndarray]:
+def load_sampling_unit(csv_path: str, unit_size: int, index: int, start_interval: int | None = None) -> tuple[np.ndarray, np.ndarray]:
     """
     Returns the user instructions and halted cycles of sampling unit `index` of every snapshot,
     both of shape [snapshot, core]. A sampling unit spans `unit_size` measurement intervals.
+    With `start_interval`, the unit is the `unit_size` intervals starting at that interval instead
+    (for a warming prefix that is not a multiple of the unit, e.g. warming 2 / measurement 8).
     """
-    df = pd.read_csv(csv_path, usecols=["snapshot_id", "core", "sys_cycles", "instruction:u", "halted_cycles"])
+    global FREQ_GHZ
+    df = pd.read_csv(csv_path, usecols=["snapshot_id", "core", "sys_cycles", "core_cycles", "instruction:u", "halted_cycles"])
+    ratios = (df["core_cycles"] / df["sys_cycles"]).round(6).unique()
+    assert len(ratios) == 1, f"core_cycles / sys_cycles is not uniform across timing.csv: {ratios}"
+    FREQ_GHZ = ratios[0]
     # ASID-change boundary rows land at non-multiples of INTERVAL; keep the regular measurement points.
     df = df[df["sys_cycles"] % INTERVAL == 0]
     if df.empty:
@@ -67,6 +73,12 @@ def load_sampling_unit(csv_path: str, unit_size: int, index: int) -> tuple[np.nd
         # the points at cycles index * unit_size and (index + 1) * unit_size intervals.
         cumulative = np.zeros((shape[0], shape[1] + 1, shape[2]))
         cumulative[snapshot_idx, point_idx + 1, core_idx] = df[column].to_numpy()
+        if start_interval is not None:
+            end = start_interval + unit_size
+            if end >= cumulative.shape[1]:
+                console.print(f"[red]Error: the unit [{start_interval}, {end}) needs {end} measurement points, the results have {shape[1]}[/red]")
+                sys.exit(1)
+            return cumulative[:, end, :] - cumulative[:, start_interval, :]
         cumulative = cumulative[:, ::unit_size, :]
         if index + 1 >= cumulative.shape[1]:
             console.print(f"[red]Error: Index {index} is out of bounds. Maximum index is {cumulative.shape[1] - 2}[/red]")
@@ -136,6 +148,7 @@ Examples:
     parser.add_argument("--timing-csv", default="./timing.csv", help="Path to timing.csv produced by collect.py (default: ./timing.csv)")
     parser.add_argument("-u", "--unit-size", type=int, default=1, help="Size of sampling unit in terms of INTERVAL (default: 1)")
     parser.add_argument("-i", "--index", type=int, default=2, help="Index of the sampling unit to analyze (default: 2)")
+    parser.add_argument("--start-interval", type=int, default=None, help="Analyze the unit-size intervals starting at this interval instead of unit --index (warming prefix not a multiple of the unit)")
     parser.add_argument("-g", "--core-groups", help='Core groups to analyze separately (e.g., "0-7,8-15" or "0,1,2,3-5"). If not specified, all cores are analyzed as one group.')
     parser.add_argument("--confidence", type=float, default=95.0, help="Confidence level for sample size calculation (default: 95.0)")
     parser.add_argument("--error", type=float, default=0.05, help="Acceptable sampling error (default: 0.05)")
@@ -144,8 +157,11 @@ Examples:
 
     console.print(Panel.fit("[bold green]Measurement Data Analysis Tool[/bold green]", border_style="green"))
     console.print(f"[cyan]Parsing measurement data from {args.timing_csv}...[/cyan]")
-    instructions_u, halted_cycles = load_sampling_unit(args.timing_csv, args.unit_size, args.index)
-    console.print(f"[green]Analyzing sampling unit {args.index} ({args.unit_size} x {INTERVAL} cycles)[/green]")
+    instructions_u, halted_cycles = load_sampling_unit(args.timing_csv, args.unit_size, args.index, args.start_interval)
+    if args.start_interval is not None:
+        console.print(f"[green]Analyzing intervals [{args.start_interval}, {args.start_interval + args.unit_size}) ({args.unit_size} x {INTERVAL} cycles)[/green]")
+    else:
+        console.print(f"[green]Analyzing sampling unit {args.index} ({args.unit_size} x {INTERVAL} cycles)[/green]")
 
     total_cycles = INTERVAL * args.unit_size * FREQ_GHZ
     u_ipc = instructions_u / total_cycles  # [snapshot, core]

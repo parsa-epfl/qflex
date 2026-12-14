@@ -1,10 +1,7 @@
 import os
 from .parameterloader import ParameterLoader
 from ..config import ExperimentContext
-
-# Flexus counts its cycles (the cycles= stop and stats interval of libqflex) on the uncore clock. At 1 GHz, one
-# cycle is 1 ns, so 100000 cycles are 100 us: the unit of run-partition's --warming-ratio and --measurement-ratio.
-UNCORE_FREQ_GHZ = 1.0
+from ..qemu import flexus_freq
 
 
 class FlexusScriptLoader(ParameterLoader):
@@ -24,16 +21,13 @@ class FlexusScriptLoader(ParameterLoader):
         return result
 
     def get_context(self):
+        # TODO to move this to qemu args class, as without it we will have code divergance as seen with QEMU_IMAGE_NAME 
         return {
             # TODO add some check to make sure this core_count is not the doubled version as that is being sent in as a separate parameter
             "CORE_COUNT": self.experiment_context.simulation_context.core_count,
             "DOUBLED_VCPU": self.experiment_context.simulation_context.doubled_vcpu,
             "MEMORY": self.experiment_context.simulation_context.memory_gb * 1024,  # in MB
             "QEMU_NIC": self.experiment_context.simulation_context.qemu_nic.strip().lower(),
-            "FLEXUS_FREQ": self.flexus_freq(),
+            "QEMU_IMAGE_NAME": self.experiment_context.image_name,
+            "FLEXUS_FREQ": flexus_freq(self.experiment_context.simulation_context),
         }
-
-    def flexus_freq(self) -> str:
-        """libqflex freq=: the GHz of each simulated core, then of the uncore, e.g. "2:2:1" for 2 cores."""
-        simulation = self.experiment_context.simulation_context
-        return ":".join([f"{simulation.machine_freq_ghz:g}"] * simulation.core_count + [f"{UNCORE_FREQ_GHZ:g}"])

@@ -1,22 +1,30 @@
-#!/usr/bin/env -S uv run python
+#!/usr/bin/env python
 
-import os
 import typer
 from typing import Annotated
 from commands.createimage import CreateImage
 from commands.boot import Boot
-from commands.config import ExperimentContext, get_images_folder
+from commands.config import ExperimentContext, create_experiment_context
 from commands.load import Load
 from commands.init_warm import InitWarm
 from commands.functional_warming import FunctionalWarming
-from commands.partition import PartitionCommand, CleanPartitionCommand, unpartition as unpartition_checkpoints
-from commands.refresh_scripts import refresh_scripts as refresh_experiment_scripts
+from commands.partition import PartitionCommand, CleanPartitionCommand, UnPartitionCommand
 from commands.run_partition import RunPartitionCommand
-from commands.result import RunResultCommand, TrainCommand
+from commands.run_idx import RunIdxCommand
+from commands.full_timing import FullTimingCommand
+from commands.run_single_partition import RunSinglePartitionCommand
+from commands.result import RunResultCommand, TrainCommand, read_next_sample_size
+from commands.compare import CompareCommand
+from commands.report_data_movement import ReportDataMovementCommand
+from commands.duplicate_experiment import DuplicateExperiment
+from commands.remove_experiment import RemoveExperiment
+from commands.statistical_sample import StatisticalSampleCommand
+from commands.simulate import SimulateCommand
+from commands.generate_test_communication import GenerateTestCommunication
 from commands import prebuilt
+from commands.config import get_images_folder
 from rich.console import Console
 from rich.table import Table
-from typer_inputs.config import ExperimentContextTyper, WorkingFolderOption, RemovedImageFolderOption, reject_removed_folder_options
 from typer_inputs.config_wrapper import data_class_wrap
 
 app = typer.Typer(
@@ -24,30 +32,29 @@ app = typer.Typer(
     help="A CLI tool to manage QFlex operations. (suggest running ./qflex --show-completion >> ~/.bashrc && source ~/.bashrc to enable autocompletions)",
 )
 
-
-@app.command(help='creates an empty base image for qemu in <working-folder>/images, to install alpine on with boot --use-cd-rom')
+@app.command(help='creates a base image for qemu using alpine in the images folder in root, can be used in next steps')
 def create_base_image(
-    working_folder: WorkingFolderOption = ".",
+    image_folder: Annotated[str, typer.Option(
+        help="Where to create the image"
+    )] = ".",
     image_name: Annotated[str,typer.Option(
         help="Name of the base image file to create."
     )] = "root.qcow2",
-    image_size_gb: Annotated[int, typer.Option(help="Size of the base image in GB.")] = 8,
-    image_folder: RemovedImageFolderOption = None,
+    image_size_gb: Annotated[int, typer.Option(help="Size of the base image in GB.")] = 8 
 ):
     """
-    Create a base image for QEMU.
+    Create a base image for QEMU. 
     This is the first step to create the images for an experiment.
-    """
-    reject_removed_folder_options(image_folder=image_folder)
+    """ 
     create_image_executor = CreateImage(
-        image_folder=get_images_folder(working_folder),
-        image_name=image_name,
+        image_folder=image_folder,
+        image_name=image_name, 
         size_gb=image_size_gb
     )
     create_image_executor.execute(to_stdio=True, run_in_background=False)
 
 @app.command()
-@data_class_wrap(ExperimentContextTyper("experiment_context"))
+@data_class_wrap(create_experiment_context, name="experiment_context")
 def boot(
     experiment_context: ExperimentContext,
 ):
@@ -59,13 +66,38 @@ def boot(
     then exit with Ctrl+C, then quit.
     This is the second step to create the images for an experiment, with all the necessary packages installed.
     """
-    boot_executor = Boot(
-        experiment_context=experiment_context,
-    )
+    boot_executor = Boot(experiment_context=experiment_context)
     boot_executor.execute(to_stdio=True, run_in_background=False)
 
 @app.command()
-@data_class_wrap(ExperimentContextTyper("experiment_context"))
+def simulate(
+    config: Annotated[str, typer.Option(
+        "--config", "-c",
+        help="Path to a YAML config file (or set $QFLEX_CONFIG)."
+    )] = None,
+    start_point: Annotated[str, typer.Option(
+        help="Phase to start from. One of: boot, load, initialize, fw, partition, run-partition. "
+             "Overrides the YAML start_point; omit to use the YAML value (or the 'boot' default)."
+    )] = None,
+    end_point: Annotated[str, typer.Option(
+        help="Phase to stop at (inclusive). One of: boot, load, initialize, fw, partition, "
+             "run-partition, result. Overrides the YAML end_point; omit to use the YAML value "
+             "(or the 'run-partition' default)."
+    )] = None,
+):
+    """
+    Run the pipeline from the start point through the end point (inclusive) in one invocation.
+    e.g. boot->...->run-partition by default; --start-point fw --end-point result runs
+    fw->partition->run-partition->result. start/end come from the flags, else the YAML
+    start_point/end_point fields, else 'boot'/'run-partition'.
+    Each phase's YAML overlay block (boot:, fw:, ...) applies as if it were run on its own.
+    """
+    SimulateCommand(config_path=config, start_point=start_point, end_point=end_point).execute(
+        to_stdio=True, run_in_background=False
+    )
+
+@app.command()
+@data_class_wrap(create_experiment_context, name="experiment_context")
 def load(
     experiment_context: ExperimentContext,
 ):
@@ -74,14 +106,34 @@ def load(
     This is done to warm up long-term microarchitectural state before functional warming starts.
     This is the third step, to prepare for functional warming.
     """
-    load_executor = Load(
-        experiment_context=experiment_context
-    )
+    load_executor = Load(experiment_context=experiment_context)
     load_executor.execute(to_stdio=True, run_in_background=False)
 
 
+@app.command(name="generate-test-communication")
+@data_class_wrap(create_experiment_context, name="experiment_context")
+def generate_test_communication(
+    experiment_context: ExperimentContext,
+    duration_seconds: Annotated[int, typer.Option(
+        help="GUEST seconds to advance (a guest-side sleep) while capturing data movement (default 2). Host-resource-independent so single-vs-multi is comparable; under PDES one guest-second can take many host-minutes."
+    )]=2,
+):
+    """
+    Resume the `loaded` snapshot and let the running workload generate traffic for --duration-seconds
+    of GUEST time, capturing data-movement counters (guest /proc/net/dev + /proc/interrupts; and, for
+    multi-node, the PDES cross-node wire bytes/#chunks). Does NOT savevm and does NOT modify the qcow
+    (runs on a per-leaf cp -u copy). `report-data-movement` reads the produced files. Diagnostic
+    only — separate from the timing sweep; measures no U-IPC.
+    """
+    gen_comm_executor = GenerateTestCommunication(
+        experiment_context=experiment_context,
+        duration_seconds=duration_seconds,
+    )
+    gen_comm_executor.execute(to_stdio=True, run_in_background=False)
+
+
 @app.command()
-@data_class_wrap(ExperimentContextTyper("experiment_context"))
+@data_class_wrap(create_experiment_context, name="experiment_context")
 def initialize(
     experiment_context: ExperimentContext,
     skip_generate_cfg: Annotated[bool, typer.Option(
@@ -99,41 +151,39 @@ def initialize(
     init_warm_executor.execute(to_stdio=True, run_in_background=False)
 
 @app.command()
-@data_class_wrap(ExperimentContextTyper("experiment_context"))
+@data_class_wrap(create_experiment_context, name="experiment_context")
 def fw(
     experiment_context: ExperimentContext,
-    sample_size: Annotated[int, typer.Option(
-        help="Sample size for the workload."
-    )]=30,
 ):
     """
     This command performs functional warming of the simulator.
     Functional warming creates the checkpoints that will be used during the detailed simulation phase.
+
+    `sample_size` is read from `ExperimentContext.sample_size` (set in YAML or
+    via the `--sample-size` flag auto-generated by data_class_wrap).
     """
     functional_warm_executor = FunctionalWarming(
         experiment_context=experiment_context,
-        sample_size=sample_size,
     )
     functional_warm_executor.execute(to_stdio=True, run_in_background=False)
 
 @app.command()
-@data_class_wrap(ExperimentContextTyper("experiment_context"))
+@data_class_wrap(create_experiment_context, name="experiment_context")
 def partition(
     experiment_context: ExperimentContext,
-    partition_count: Annotated[int, typer.Option(help="Number of partitions to create.")] = 16,
 ):
     """
     This command partitions the functional warmup checkpoints into smaller segments for detailed (timing) simulation.
     It also generates the necessary scripts to run the detailed simulations.
+
+    `partition_count` is read from `ExperimentContext.partition_count` (set in
+    YAML or via the `--partition-count` flag auto-generated by data_class_wrap).
     """
-    partition_executor = PartitionCommand(
-        experiment_context=experiment_context,
-        partition_count=partition_count,
-    )
+    partition_executor = PartitionCommand(experiment_context=experiment_context)
     partition_executor.execute(to_stdio=True, run_in_background=False)
 
 @app.command()
-@data_class_wrap(ExperimentContextTyper("experiment_context"))
+@data_class_wrap(create_experiment_context, name="experiment_context")
 def partition_cleanup(
     experiment_context: ExperimentContext,
 ):
@@ -143,109 +193,234 @@ def partition_cleanup(
     partition_cleaner_executor = CleanPartitionCommand(experiment_context=experiment_context)
     partition_cleaner_executor.execute(to_stdio=True, run_in_background=False)
 
-
-
 @app.command()
-@data_class_wrap(ExperimentContextTyper("experiment_context"))
+@data_class_wrap(create_experiment_context, name="experiment_context")
 def unpartition(
     experiment_context: ExperimentContext,
     force: Annotated[bool, typer.Option(help="Also delete the simulation results (result_*) in the partitions.")] = False,
 ):
     """
     This command moves the checkpoints of every partition back to the run folder and removes the partitions,
-    so they can be partitioned and simulated again (e.g. with another partition count, or after refresh-scripts).
-    Unlike partition-cleanup, it keeps the checkpoints.
+    so they can be partitioned again. Unlike partition-cleanup, it keeps the checkpoints.
     """
-    unpartition_checkpoints(experiment_context.get_experiment_folder_address(), force)
+    unpartition_executor = UnPartitionCommand(experiment_context=experiment_context, force=force)
+    unpartition_executor.execute(to_stdio=True, run_in_background=False)
 
 
 @app.command()
-@data_class_wrap(ExperimentContextTyper("experiment_context"))
-def refresh_scripts(
+@data_class_wrap(create_experiment_context, name="experiment_context")
+def run_idx(
     experiment_context: ExperimentContext,
 ):
     """
-    This command regenerates the run_flexus.sh script of an existing experiment from the current template,
-    including the copies in its partitions, so that it picks up fixes made after the experiment was initialized.
-    The configuration in cfg/ is not changed.
+    `warming_ratio` and `measurement_ratio` are read from
+    `ExperimentContext.warming_ratio` / `.measurement_ratio` (set in YAML or
+    via the `--warming-ratio` / `--measurement-ratio` flags auto-generated by
+    data_class_wrap).
     """
-    refresh_experiment_scripts(experiment_context)
+    # use_stdio=False so the full per-idx lifecycle (setup -> license -> PDES setup/finish -> libqflex)
+    # streams into partition_<P>/log via _with_shared_log, the same as a run-partition leaf, instead of
+    # splitting between the terminal and RunIdxCommand.log.
+    run_idx_executor = RunIdxCommand(
+        experiment_context=experiment_context,
+        use_stdio=False,
+    )
+    run_idx_executor.execute(to_stdio=True, run_in_background=False)
 
 
-# TODO add formatting for the new variables outside exp_context
+@app.command(name="full-timing")
+@data_class_wrap(create_experiment_context, name="experiment_context")
+def full_timing(
+    experiment_context: ExperimentContext,
+):
+    """
+    One continuous detailed (timing) run from the init_warmed snapshot — no FW sampling units.
+    Budget: `full_timing_cycles` (0 = the whole population). Output: run/partition_0/result_0, read by `result`
+    (pass `full_timing: true` / --full-timing to `result` so it averages the whole run).
+    """
+    FullTimingCommand(experiment_context=experiment_context, use_stdio=False).execute(to_stdio=True, run_in_background=False)
+
+
 @app.command()
-@data_class_wrap(ExperimentContextTyper("experiment_context"))
+@data_class_wrap(create_experiment_context, name="experiment_context")
+def run_single_partition(
+    experiment_context: ExperimentContext,
+):
+    # use_stdio=False so each idx's full lifecycle lands in partition_<P>/log (see run_idx), terminal clean.
+    run_single_partition_executor = RunSinglePartitionCommand(
+        experiment_context=experiment_context,
+        use_stdio=False,
+    )
+    run_single_partition_executor.execute(to_stdio=True, run_in_background=False)
+
+
+# TODO change name to run_partitions
+@app.command()
+@data_class_wrap(create_experiment_context, name="experiment_context")
 def run_partition(
     experiment_context: ExperimentContext,
-    warming_ratio: Annotated[int, typer.Option(help="Detailed warming before each measurement, in units of 100 us (100K cycles of the 1 GHz uncore): 2 = 200 us.")] = 2,
-    measurement_ratio: Annotated[int, typer.Option(help="Measurement after the warming, in units of 100 us (100K cycles of the 1 GHz uncore): 1 = 100 us.")] = 1,
 ):
     """
     This command runs the detailed (timing) simulations for each partition created by the partition command.
     """
     run_partition_executor = RunPartitionCommand(
         experiment_context=experiment_context,
-        warming_ratio=warming_ratio,
-        measurement_ratio=measurement_ratio
     )
     run_partition_executor.execute(to_stdio=True, run_in_background=False)
 
 @app.command()
-@data_class_wrap(ExperimentContextTyper("experiment_context"))
+@data_class_wrap(create_experiment_context, name="experiment_context")
 def result(
     experiment_context: ExperimentContext,
-    unit_size: Annotated[int, typer.Option(help="Size of the sampling unit in intervals of 100 us (100K uncore cycles); match run-partition --measurement-ratio.")] = 1,
-    index: Annotated[int, typer.Option(help="Index of the sampling unit to analyze, counted in units of --unit-size; the default 2 (with --unit-size 1) skips the warming of run-partition --warming-ratio 2.")] = 2,
-    core_groups: Annotated[str, typer.Option(help='Core groups to analyze separately, e.g. "0-7,8-15". Default: the measured groups of the workload (see --groups).')] = "",
-    confidence: Annotated[float, typer.Option(help="Confidence level for the sample size calculation.")] = 95.0,
-    error: Annotated[float, typer.Option(help="Acceptable sampling error.")] = 0.05,
-    plot: Annotated[bool, typer.Option(help="Plot the U-IPC distribution.")] = True,
     allow_incomplete: Annotated[bool, typer.Option(help="Analyze the results even if some checkpoints failed or are missing (otherwise result stops with the list).")] = False,
 ):
     """
-    This command collects the results from the detailed simulations into timing.csv and analyzes the sampling error.
-    It first checks that every checkpoint of functional warming was simulated to the end.
-    It writes the suggested sample size to NEXT_SAMPLE_SIZE and exits with 255 if the sampling error bound is not met.
-    It does not modify core_info.csv; use train for that.
+    This command collects the results of the detailed simulations into timing.csv and analyzes the sampling error
+    of every measured core group, per node. It first checks that every checkpoint of functional warming was
+    simulated to the end. It writes the suggested sample size to NEXT_SAMPLE_SIZE and exits with 255 if the
+    sampling error bound (acceptable_error) is not met on some node. It does not modify core_info.csv; use train.
     """
-    run_result_executor = RunResultCommand(
-        experiment_context=experiment_context,
-        unit_size=unit_size,
-        index=index,
-        core_groups=core_groups or experiment_context.workload.core_groups_arg(),
-        confidence=confidence,
-        error=error,
-        plot=plot,
-        allow_incomplete=allow_incomplete,
-    )
-    r = run_result_executor.execute(to_stdio=True, run_in_background=False)
-    raise typer.Exit(r.returncode)
+    if not RunResultCommand(experiment_context=experiment_context, allow_incomplete=allow_incomplete).execute(to_stdio=True, run_in_background=False):
+        raise typer.Exit(1)
+    leaves = [l for l in (experiment_context.sub_experiments or [experiment_context]) if not l.all_phantom_cores]
+    if any(read_next_sample_size(leaf) > leaf.sample_size for leaf in leaves):
+        raise typer.Exit(255)
+
 
 @app.command()
-@data_class_wrap(ExperimentContextTyper("experiment_context"))
+@data_class_wrap(create_experiment_context, name="experiment_context")
+def compare(experiment_context: ExperimentContext):
+    """
+    Compare the average U-IPC of this experiment against the experiments in compare_baselines (the YAML's
+    `compare:` block, or --compare-baselines a.yaml,b.yaml, in chain order) from their timing.csv: one baseline
+    is a pair, several are a chain (every step, the whole chain, each step's share). Run result on every experiment
+    first. The measurement window and acceptable_error are this experiment's; compare_simultaneous asks for one
+    confidence level over all statements. Prints the tables per measured node.
+    """
+    if not experiment_context.compare_baselines:
+        raise typer.BadParameter("compare_baselines is empty: set it in the YAML's compare: block or pass --compare-baselines a.yaml,b.yaml.")
+    from dep_injection.builder import build_experiment_context
+    baselines = [build_experiment_context(path, cmd_name="compare") for path in experiment_context.compare_baselines]
+    CompareCommand(experiment_context, baselines, experiment_context.compare_simultaneous).execute(to_stdio=True, run_in_background=False)
+
+
+@app.command(name="report-data-movement")
+@data_class_wrap(create_experiment_context, name="experiment_context")
+def report_data_movement(experiment_context: ExperimentContext):
+    """
+    Print the data-movement report of generate-test-communication (result_new.py): guest /proc/net/dev and
+    /proc/interrupts deltas and, for multi-node, the PDES wire counters, per measured node. Needs result
+    (timing.csv) and generate-test-communication (the captures) to have run on this experiment.
+    """
+    ReportDataMovementCommand(experiment_context).execute(to_stdio=True, run_in_background=False)
+
+
+@app.command()
+@data_class_wrap(create_experiment_context, name="experiment_context")
 def train(
     experiment_context: ExperimentContext,
-    core_groups: Annotated[str, typer.Option(help='Core groups that each get their own IPC model, e.g. "0-7,8-15". Default: the measured groups of the workload (see --groups).')] = "",
-    interval_index: Annotated[int, typer.Option(help="Index of the 100 us interval used to train the per-core IPC model; the default 2 is the first measured one after --warming-ratio 2.")] = 2,
-    cycle_range: Annotated[str, typer.Option(help='Uncore cycle range "START-END" (1 GHz, so 100000 = 100 us) used to train the per-ASID models; the default is the measurement after --warming-ratio 2.')] = "200000-300000",
 ):
     """
-    This command trains the IPC model from the timing.csv produced by the result command.
-    The per-ASID models are written to run/asid_info.csv, and the trained cores in cfg/core_info.csv switch to the ipc-model.
-    The previous core_info.csv is backed up with a timestamp.
+    This command trains the IPC model from the timing.csv produced by result, per node: the per-ASID models are
+    written to run/asid_info.csv, and the measured core groups in cfg/core_info.csv switch to the ipc-model
+    (the previous core_info.csv is backed up with a timestamp). Then clean the partitions and warm again.
     """
-    train_executor = TrainCommand(
-        experiment_context=experiment_context,
-        core_groups=core_groups or experiment_context.workload.core_groups_arg(),
-        interval_index=interval_index,
-        cycle_range=cycle_range,
-    )
-    train_executor.execute(to_stdio=True, run_in_background=False)
+    TrainCommand(experiment_context=experiment_context).execute(to_stdio=True, run_in_background=False)
 
-image_app = typer.Typer(help="List and download prebuilt workloads (disk + base snapshot), to start experiments directly from initialize with --prebuilt-workload.")
+@app.command(name="statistical-sample")
+@data_class_wrap(create_experiment_context, name="experiment_context")
+def statistical_sample(
+    experiment_context: ExperimentContext,
+    max_iterations: Annotated[int, typer.Option(help="Safety cap on loop iterations before giving up on convergence.")] = 20,
+):
+    """
+    Automate fw -> partition -> run-partition -> result (-> train -> partition-cleanup), growing the sample
+    size to NEXT_SAMPLE_SIZE until every node meets the sampling error bound.
+    """
+    StatisticalSampleCommand(
+        experiment_context=experiment_context,
+        max_iterations=max_iterations,
+    ).execute(to_stdio=True, run_in_background=False)
+
+@app.command(name="get-experiment-folder")
+@data_class_wrap(create_experiment_context, name="experiment_context")
+def get_experiment_folder(
+    experiment_context: ExperimentContext,
+):
+    """
+    Print the experiment folder path(s) the YAML/CLI invocation resolves to,
+    one per line. For a multi-node config, prints the unnamed group's folder
+    first, followed by each sub-experiment's per-node folder. For single-node,
+    prints just the one folder. Pure path computation — runs no phase, creates
+    no folder, fast.
+
+    Use this when you need the folder before tailing logs / inspecting
+    artifacts, instead of hand-deriving `<mounting>/experiments/<name>/`.
+    """
+    typer.echo(experiment_context.get_experiment_folder_address())
+    for sub in experiment_context.sub_experiments or []:
+        typer.echo(sub.get_experiment_folder_address())
+
+@app.command(name="remove-experiment")
+@data_class_wrap(create_experiment_context, name="experiment_context")
+def remove_experiment(
+    experiment_context: ExperimentContext,
+):
+    """
+    Remove the experiment folder(s) this config (-c / flags) resolves to: the
+    group folder plus each per-node sub-experiment folder. Errors if none exist.
+    """
+    RemoveExperiment(target=experiment_context).execute(to_stdio=True, run_in_background=False)
+
+@app.command(name="duplicate-experiment")
+@data_class_wrap(create_experiment_context, name="experiment_context")
+def duplicate_experiment(
+    experiment_context: ExperimentContext,
+    target_yaml: Annotated[str, typer.Option(
+        help="YAML of the source experiment whose folders are copied."
+    )] = None,
+    overwrite: Annotated[bool, typer.Option(
+        help="Copy over existing destination folders, overwriting files."
+    )] = False,
+    replace: Annotated[bool, typer.Option(
+        help="Delete existing destination folders first, then copy."
+    )] = False,
+    exclude: Annotated[list[str], typer.Option(
+        help="rsync --exclude pattern (repeatable), e.g. --exclude 'partition_*'."
+    )] = None,
+):
+    """
+    Duplicate the experiment folders of --target-yaml under the names this
+    invocation's context (-c / flags) resolves to. Both configs must describe
+    the same hierarchy (single-node, or multi-node with the same node numbers).
+    Errors if a destination folder already exists, unless --overwrite (copy on
+    top) or --replace (delete first, then copy) is passed.
+    """
+    if target_yaml is None:
+        raise typer.BadParameter("--target-yaml is required.")
+    if overwrite and replace:
+        raise typer.BadParameter("--overwrite and --replace are mutually exclusive.")
+    from dep_injection.builder import build_experiment_context
+    DuplicateExperiment(
+        destination=experiment_context,
+        source=build_experiment_context(target_yaml),
+        overwrite=overwrite,
+        replace=replace,
+        exclude=exclude,
+    ).execute(to_stdio=True, run_in_background=False)
+
+
+
+image_app = typer.Typer(help="List and download prebuilt workloads (disk + base snapshot), to start experiments directly from initialize with prebuilt_workload.")
 app.add_typer(image_app, name="image")
 
+WorkingFolderOption = Annotated[str, typer.Option(help="Working folder: prebuilt workloads are kept in <working-folder>/images/prebuilt (or in --image-folder).")]
+ImageFolderOption = Annotated[str, typer.Option(help="Images folder; empty = <working-folder>/images (the image_folder of the experiment).")]
 CatalogUrlOption = Annotated[str, typer.Option(help="Base URL of the prebuilt workload bucket (or set QFLEX_PREBUILT_URL).")]
+
+
+def _images_folder(working_folder: str, image_folder: str) -> str:
+    return image_folder or get_images_folder(working_folder)
 
 
 def print_prebuilt_table(catalog: list[prebuilt.PrebuiltWorkload], image_folder: str, numbered: bool = False):
@@ -264,43 +439,41 @@ def print_prebuilt_table(catalog: list[prebuilt.PrebuiltWorkload], image_folder:
 @image_app.command("list")
 def image_list(
     working_folder: WorkingFolderOption = ".",
+    image_folder: ImageFolderOption = "",
     url: CatalogUrlOption = prebuilt.PREBUILT_URL,
-    image_folder: RemovedImageFolderOption = None,
 ):
     """
-    List the prebuilt workloads available online, and whether they are downloaded in the working folder.
+    List the prebuilt workloads available online, and whether they are downloaded.
     IDs are <core count>/<workload>, e.g. 16c/dc.
     """
-    reject_removed_folder_options(image_folder=image_folder)
-    print_prebuilt_table(prebuilt.fetch_catalog(url), get_images_folder(working_folder))
+    print_prebuilt_table(prebuilt.fetch_catalog(url), _images_folder(working_folder, image_folder))
 
 
 @image_app.command("pull")
 def image_pull(
     workload_id: Annotated[str, typer.Argument(help="ID of the prebuilt workload, e.g. 16c/dc. Omit to choose from a list.")] = "",
     working_folder: WorkingFolderOption = ".",
+    image_folder: ImageFolderOption = "",
     url: CatalogUrlOption = prebuilt.PREBUILT_URL,
-    image_folder: RemovedImageFolderOption = None,
 ):
     """
-    Download a prebuilt workload to <working-folder>/images/prebuilt/<id>. Interrupted downloads resume when pulled again.
+    Download a prebuilt workload to <images folder>/prebuilt/<id>. Interrupted downloads resume when pulled again.
     """
-    reject_removed_folder_options(image_folder=image_folder)
-    image_folder = get_images_folder(working_folder)
+    folder = _images_folder(working_folder, image_folder)
     catalog = prebuilt.fetch_catalog(url)
     if workload_id:
         workload = prebuilt.find_workload(catalog, workload_id)
     else:
-        print_prebuilt_table(catalog, image_folder, numbered=True)
+        print_prebuilt_table(catalog, folder, numbered=True)
         choice = typer.prompt("Number of the workload to download", type=int)
         while not 1 <= choice <= len(catalog):
             choice = typer.prompt(f"Enter a number between 1 and {len(catalog)}", type=int)
         workload = catalog[choice - 1]
-    folder = prebuilt.pull(workload, image_folder, url)
-    config = prebuilt.load_prebuilt_config(folder)
-    print(f"Downloaded {workload.id} to {folder}:")
+    pulled = prebuilt.pull(workload, folder, url)
+    config = prebuilt.load_prebuilt_config(pulled)
+    print(f"Downloaded {workload.id} to {pulled}:")
     print(f"  cpu_cores={config['cpu_cores']} measured_core_count={config['measured_core_count']} memory={config['memory']} network_card={config['network_card']}")
-    print(f"Start an experiment from it with --prebuilt-workload {workload.id} --working-folder {os.path.abspath(working_folder)}")
+    print(f"Start an experiment from it with prebuilt_workload: {workload.id} (YAML) or --prebuilt-workload {workload.id}")
 
 
 if __name__ == "__main__":
