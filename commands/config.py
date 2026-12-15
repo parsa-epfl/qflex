@@ -174,7 +174,7 @@ class ExperimentContext(BaseModel):
     simulation_context: SimulationContext = Field(description="Simulation context containing detailed configuration")
     workload: Workload = Field(description="Workload configuration")
     working_folder: str = Field(default=".", description="Working folder of qflex, holding experiments/ (and images/ unless image_folder is set)")
-    use_image_directly: bool = Field(default=False, description="Whether to use the image directly from image folder instead of copying it to experiments folder")
+    use_image_directly: bool = Field(default=True, description="Whether to use the image directly from image folder instead of copying it to experiments folder")
     loadvm_name: str = Field(default="", description="Name of the loadvm to use in QEMU, optional")
     prebuilt_workload: str = Field(default="", description="ID of a prebuilt workload (e.g. 16c/dc) to start the experiment from, see ./qflex image list.")
     use_gdb: bool = Field(default=False, description="Wrap the qemu invocation in `gdb -ex run --args ...`. Defaults to False so leaves run qemu directly and don't depend on gdb's interactive prompt handling on segfault; opt in (e.g. in a debug YAML) when you actually want the gdb wrap.")
@@ -697,7 +697,7 @@ def create_experiment_context(
     experiment_name: Annotated[str, Field(description="Name of the experiment. Used for organizing output files.")] = "default-experiment",
     image_name: Annotated[str, Field(description="Name of the image file to load.")] = "root.qcow2",
     original_image_name: Annotated[str, Field(description="Optional pristine source image (settable via CLI --original-image-name or YAML). Single-node only: when image_name doesn't exist in image_folder yet, it's copied from this. Multi-node bakes per-node copying in (copy_image_for_node / parent_image_name), so this is ignored there.")] = "",
-    use_image_directly: Annotated[bool, Field(description="Whether to use the image directly from the image folder or copy it to the experiment folder.")] = False,
+    use_image_directly: Annotated[bool, Field(description="Whether to use the image directly from the image folder or copy it to the experiment folder.")] = True,
     loadvm_name: Annotated[str, Field(description="Name of the loadvm to use in QEMU, optional.")] = "",
     use_gdb: Annotated[bool, Field(description="Wrap the qemu invocation in `gdb -ex run --args ...`. Defaults to False — qemu runs directly; opt in when you actually want the gdb wrap.")] = False,
     extra_qemu_args: Annotated[str, Field(description="Verbatim extra qemu arguments appended to every phase's qemu command line (e.g. '-d nochain,int'). Empty = unchanged.")] = "",
@@ -735,7 +735,7 @@ def create_experiment_context(
     interactive_tmux: Annotated[bool, Field(description="If True, run boot/load in a fresh tmux window (one per leaf). Requires a running tmux server. Other phases ignore this field.")] = False,
     start_point: Annotated[str, Field(description="Pipeline phase the `simulate` command starts from. One of: boot, load, initialize, fw, partition, run-partition. Only the `simulate` command consumes this; other phases ignore it.")] = "boot",
     end_point: Annotated[str, Field(description="Pipeline phase the `simulate` command stops at (inclusive). One of: boot, load, initialize, fw, partition, run-partition, result. Defaults to run-partition; set to result to also aggregate. Only the `simulate` command consumes this; other phases ignore it.")] = "run-partition",
-    acceptable_error: Annotated[float, Field(description="Acceptable sampling error of the U-IPC estimate that `result` sizes the sample against (REQUIRED_SAMPLE_SIZE); 0.05 = 5 %.")] = 0.05,
+    acceptable_error: Annotated[float, Field(description="Acceptable sampling error of the U-IPC estimate that `result` sizes the sample against (NEXT_SAMPLE_SIZE); 0.05 = 5 %.")] = 0.05,
     compare_baselines: Annotated[Optional[List[str]], Field(description="YAMLs of the experiments `compare` measures this one against, in chain order (same spelling as -c, e.g. conf/MS/ms.yaml; comma-separated on the CLI). Only `compare` consumes this.")] = None,
     compare_simultaneous: Annotated[bool, Field(description="`compare`: Bonferroni-corrected z so every difference statement of the chain holds together at the confidence level.")] = False,
     full_timing: Annotated[bool, Field(description="Timing as ONE continuous detailed run from init_warmed instead of FW sampling units: `simulate` chains boot, load, initialize, full-timing, result; `result` reports one mean over the run (REQUIRED/NEXT are meaningless then).")] = False,

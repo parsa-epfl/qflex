@@ -1930,17 +1930,15 @@ Examples:
         effective_size = max(max_required_size, max_current_size)
         next_sample_size = calculate_next_checkpoint_size(effective_size)
 
-        # Raw required size (unrounded ceil) for the statistical-sample loop, which
-        # does its own round-to-50 and takes the max across nodes.
-        with open("./REQUIRED_SAMPLE_SIZE", "w") as f:
-            f.write(str(int(math.ceil(max_required_size))))
-
-        # Write next sample size to file
-        with open("./NEXT_SAMPLE_SIZE", "w") as f:
-            f.write(str(next_sample_size))
-        console.print(
-            f"[green]Next sample size written to ./NEXT_SAMPLE_SIZE: {next_sample_size}[/green]"
-        )
+        # The sampling verdict belongs to `result`; a --no-exit-on-fail report must not rewrite its files.
+        if not args.no_exit_on_fail:
+            with open("./REQUIRED_SAMPLE_SIZE", "w") as f:
+                f.write(str(int(math.ceil(max_required_size))))
+            with open("./NEXT_SAMPLE_SIZE", "w") as f:
+                f.write(str(next_sample_size))
+            console.print(
+                f"[green]Next sample size written to ./NEXT_SAMPLE_SIZE: {next_sample_size}[/green]"
+            )
 
         # Check if any group failed the sampling error bound
         all_bounds_satisfied = all(r["is_sample_size_enough"] for r in group_results)
