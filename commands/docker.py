@@ -79,7 +79,6 @@ class DockerStarter(Executor):
         # When `background` is True, the container is started detached, named, and
         # kept alive with `tail -f /dev/null`. Subsequent `./dep exec` calls then
         # `docker exec` into it without paying the per-command container-start cost.
-        # See the `dep` and `run-in-dev-container` skills.
         self.background = background
         self.container_name = container_name
 

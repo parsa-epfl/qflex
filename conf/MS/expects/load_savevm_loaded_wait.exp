@@ -4,7 +4,7 @@
 # the PDES NIC (eth0 = 192.168.100.2), ping-verifies the wire to master, waits
 # for the server, brings up eth1 internet, runs the client container, sets up an
 # iptables DNAT so localhost reroutes to the master, runs the hammar warm+load,
-# and waits for its OWN per-node the savevm completion line.
+# and waits for its own per-node `savevm loaded: complete` line.
 #
 # Pair with conf/MS/expects/load_savevm_loaded_master.exp on node 0. Does NOT
 # issue `savevm` over the monitor — savevm is master-only on multi-node.

@@ -9,7 +9,7 @@ loadvm from is created by tests/test_real_runs_init.py, gated separately by
 All knobs the test depends on (experiment name, interaction_script, use_gdb,
 loadvm_name, …) live in the per-test YAML under tests/realrun/. The python here
 just `_exec_in_container("./qflex <phase> -c <yaml>")` and asserts on the
-captured output file. No CLI flag overrides — see the testing skill for why.
+captured output file. No CLI flag overrides: every knob lives in the YAML.
 """
 import os
 import sys

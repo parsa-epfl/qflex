@@ -6,7 +6,7 @@ from commands.docker import DockerStarter, DockerBuild, DockerExec, DockerStop, 
 
 app = typer.Typer(
     name="./dep",
-    help="A CLI tool to manage QFlex dependancies and images. (suggest running ./dep --show-completion >> ~/.bashrc && source ~/.bashrc to enable autocompletions)",
+    help="A CLI tool to manage QFlex dependencies and images. (suggest running ./dep --show-completion >> ~/.bashrc && source ~/.bashrc to enable autocompletions)",
 )
 
 # TODO remove worm option once fully released and integrated
@@ -15,7 +15,7 @@ def build_docker(
     debug: Annotated[bool, typer.Option(help="Build the Docker image in debug mode.")] = False,
     worm: Annotated[bool, typer.Option(help="Build the Docker image with WORM support. Experimental")] = False,
     worm_only: Annotated[bool, typer.Option(help="Re-build only the WormCache component.")] = False,
-    push: Annotated[bool, typer.Option(help="Push the built image to github container registery. Requires authentication.")] = False,
+    push: Annotated[bool, typer.Option(help="Push the built image to github container registry. Requires authentication.")] = False,
     no_cache: Annotated[bool, typer.Option("--no-cache", help="Pass --no-cache to every `docker buildx build` step (full from-scratch rebuild).")] = False,
 ):
     """
@@ -48,7 +48,7 @@ def start_docker(
     Default mode: interactive (`-it /bin/bash`) — drops you into a shell.
 
     With --background: detached + named so `./dep exec` can `docker exec` into it
-    later. Useful for tests / CI / agent-driven runs where the same container
+    later. Useful for tests, CI and scripted runs where the same container
     handles many commands without paying per-call container-start cost.
     """
     if mounting_folder is None:
@@ -95,7 +95,7 @@ def exec_in_docker(
         working_directory=working_directory,
     ).execute(to_stdio=True, run_in_background=False)
     # Propagate the inner command's failure as a non-zero process exit so that
-    # callers (tests, scripts, agents) actually see the failure instead of
+    # callers (tests, scripts, CI) actually see the failure instead of
     # silently getting rc=0 while the inner qflex command crashed.
     if not ok:
         raise typer.Exit(1)

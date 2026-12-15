@@ -3,7 +3,7 @@ name: multi-node
 description: QFlex multi-node simulation AND its control plane — the PDES wire, WWT quantum sync, virtual-time sourcing (icount in FW, Flexus tick in timing), distributed checkpoints, and the simulation-exit handshake. Read this whenever you touch how multiple full-system QEMU nodes coordinate: the sync/barrier, /dev/shm/pdes_*, neighbor nodes, master node, sampling-unit alignment, pause/resume across QEMU and Flexus, AND specifically how checkpoints are taken across nodes or how a node decides to stop/clean up (the control plane that rides the sync message). Trigger on: multi-node, PDES, WWT, quantum/barrier sync, checkpoint coordination, savevm across nodes, can_stop / exit / terminate / cleanup, or any edit to qemu-pdes/net/*.
 ---
 
-Important manual note from author to be kept in the future unless removed by permission. Remember that right now the engine is the one processing CTRL messages, but WWT is the one writing them at the end of quantum due to SOLID rules. Useful to remember where to look. Needs to be made more generalizable when expanding beyond WWT like synchronous operations.
+Note: right now the engine is the one processing CTRL messages, but WWT is the one writing them at the end of quantum due to SOLID rules. Useful to remember where to look. Needs to be made more generalizable when expanding beyond WWT like synchronous operations.
 
 For the cross-cutting topology overview (PDES rings, WWT quanta, virtual-time sourcing per phase,
 per-node shm naming, distributed-snapshot intent, per-submodule roles) read

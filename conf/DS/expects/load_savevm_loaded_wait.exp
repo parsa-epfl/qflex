@@ -6,7 +6,7 @@
 # (stock workloada), swap YCSB workloada->workloadc in load.sh, then
 # `./load.sh 192.168.100.1 10000000 5000 16`. Once the load is emitting
 # throughput lines it signals master (which then issues savevm), and waits for
-# its OWN per-node the savevm completion line.
+# its own per-node `savevm loaded: complete` line.
 #
 # Pair with conf/DS/expects/load_savevm_loaded_master.exp on node 0. Does NOT
 # issue `savevm` over the monitor — savevm is master-only on multi-node. The

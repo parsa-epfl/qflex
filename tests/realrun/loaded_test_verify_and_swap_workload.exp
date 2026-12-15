@@ -33,7 +33,7 @@
 #      64 random bytes per iteration → peer's echo server → cmp on returned
 #      bytes; logs every iteration to /dev/console with sent + recv hex
 #      preview + status (ok/MISMATCH/noreply). Sender pacing is `usleep
-#      100` (100 µs between iterations) so the timing-phase Flexus has
+#      1000` (1 ms between iterations) so the timing-phase Flexus has
 #      actual instructions to measure.
 #   7. Start both via `nohup ... &`. Sleep 3 seconds: long enough for both
 #      sides to confirm the wire is exchanging real bytes (sender's
@@ -67,8 +67,8 @@
 
 set timeout 900
 
-# Tcl while/sleep loops aren't bound by `set timeout` — see the expect-scripts
-# skill. Names match the canonical budgets.
+# Tcl while/sleep loops aren't bound by `set timeout`, so each polling loop
+# carries its own wall-clock budget. Names match the canonical budgets.
 set BUDGET_INITIAL_S        10
 set BUDGET_DEFAULT_S         5
 set BUDGET_PROMPT_S         60
@@ -338,7 +338,7 @@ install_script "/tmp/echo_server.sh" $echo_server_body
 
 # Sender: 64 random bytes per iteration → peer's echo server (nc -lk -e cat)
 # → cmp on the returned bytes. Mismatches log to /tmp/corruption.log.
-# `usleep 100` (100 µs between iterations) is the user's spec. The
+# `usleep 1000` (1 ms between iterations) paces the sender. The
 # `while true` loop is the contract that makes this run forever — the
 # .exp's savevm captures the loop running, init/fw/run-* resume it.
 # Per-iteration print to /dev/console shows actual sent + received bytes

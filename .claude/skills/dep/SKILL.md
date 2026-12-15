@@ -11,12 +11,10 @@ description: Use when working with the host-side `./dep` Typer CLI — the launc
 
 **Extend, don't bypass.** When `./dep` lacks a flag you need, add it here and
 to `DockerBuild` / `DockerStarter` in [commands/docker.py](../../../commands/docker.py)
-— never issue raw `docker buildx build` (or `docker run`) from the assistant.
+— never issue raw `docker buildx build` (or `docker run`).
 Same goes for anything the [Makefile](../../../Makefile) already wraps
 (`make test-real-one`, `make timing-qemu-build`, etc.) — extend the target instead of
-hand-rolling the equivalent shell. The `--no-cache` flag below was added this
-way after the assistant initially reached for raw `docker buildx build
---no-cache`.
+hand-rolling the equivalent shell.
 
 ```sh
 ./dep build-docker [--debug] [--worm] [--worm-only] [--push] [--no-cache]

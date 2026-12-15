@@ -32,9 +32,8 @@ RUN test -x fw-qemu-saved/build/qemu-system-aarch64 \
  && test -f fw-qemu-saved/pc-bios/efi-e1000.rom
 
 # Flexus (timing model) — produces /home/dev/qflex/kraken_out/lib{knotty,semi}kraken.so
-# which set_up_folders() symlinks into each experiment's run/ folder. Conan does the
-# heavy lifting; build-multiple-kraken_vanilla.py wires the per-target wiring.cpp
-# variants and shells out to ./build for each.
+# which set_up_folders() stages into each experiment's lib/ folder (`make kraken`, one
+# simulator per target).
 # Flexus stays -O3 here: the pre-merge debug image shipped out/lib/Release kraken libs; -O0 Flexus is ~10x slower per cycle.
 RUN make flexus-config && make kraken MODE=release
 

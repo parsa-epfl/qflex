@@ -105,7 +105,6 @@ class Executor(abc.ABC):
         # fw-qemu/net/pdes-engine.c so this workaround can be removed.
         # Symmetric — every leaf (not just master) pkills its peers on exit so
         # neither side gets stuck waiting for the other in PDES sync.
-        #
         exp = self.get_experiment()
         if exp is None or not exp.neighbor_node_list:
             return

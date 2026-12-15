@@ -431,7 +431,7 @@ class ExperimentContext(BaseModel):
             
 
     def set_up_folders(self):
-        # TODO go through all the files being copied with shanqing
+        # TODO review the list of files copied here
 
         if not os.path.exists(f"{self.get_working_folder()}/experiments"):
             os.makedirs(f"{self.get_working_folder()}/experiments", exist_ok=False)
@@ -535,10 +535,7 @@ class ExperimentContext(BaseModel):
             shm_path = f"/dev/shm/{shm_name}"
             if os.path.exists(shm_path):
                 print(f"Removing shared memory file {shm_path}...")
-                # Force femove the file
                 os.system(f"rm -f {shm_path}")
-            # else:
-            #     print(f"Shared memory file {shm_path} does not exist, skipping removal.")
 
     def group_sentinel_clean_up_master(self):
         """Master removes all *.flag sentinels in the group folder. Workload
@@ -564,7 +561,6 @@ class ExperimentContext(BaseModel):
 
     def setup_nic_args(self):
         # TODO move this to simulation context later
-        # nic_command = self.simulation_context.qemu_nic.strip().lower()
         nic_command = self.simulation_context.qemu_nic.strip().lower() + " "
         # Master clears the group folder's stale workload sentinels before
         # launch — mirrors the per-neighbor shm cleanup below. No-op on
@@ -579,7 +575,6 @@ class ExperimentContext(BaseModel):
                 shm_send = shm_sends[i]
                 net_dev = self.pdes_net_devs[i]
                 # Make sure no file exists for this shm name
-                # rm -f /dev/shm/{shm_recv} /dev/shm/{shm_send}
                 # IMPORTANT TODO: this will rely on master being started first, need to automate nodes starting to prevent other things from happening
                 if (self.is_master_node()):
                     print(f"Cleaning up shared memory files for neighbor {self.neighbor_node_list[i]}: {shm_recv} and {shm_send}")
@@ -764,7 +759,6 @@ def create_experiment_context(
         nics = [NicLink(peer_node=n, dev=d, latency_ns=l, sync=s == 'true')
                 for n, d, l, s in zip(neighbor_node_list, pdes_net_devs, latencies_ns_list, syncs_list)]
 
-    # assert False
     # TODO add how to create experiment name
 
     neighbers_length = min([len(neighbor_node_list), len(latencies_ns_list), len(syncs_list)])

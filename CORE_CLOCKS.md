@@ -9,11 +9,11 @@
 >
 > These two barriers operate at **different scopes** and use **different code**. Don't conflate them:
 > - "core X is stuck at the barrier" → almost always **PWQ** (this doc, §2).
-> - "nodes are drifting / messages from the past / `quanta_sync` hangs / `pdes_pause` not actually stopping vCPUs" → **MNQ** (in [`qemu-pdes/`](qemu-pdes/)) — for that, see [MULTI_NODE.md](MULTI_NODE.md) and the `multi-node` skill.
+> - "nodes are drifting / messages from the past / `quanta_sync` hangs / `pdes_pause` not actually stopping vCPUs" → **MNQ** (in [`qemu-pdes/`](qemu-pdes/)) — for that, see [MULTI_NODE.md](MULTI_NODE.md).
 >
 > Naming note: "PWQ" stands for *Parallel Warming Quantum* — historical, since the design originated in the functional-warming phase. The same PWQ barrier is active in every phase where `fw-qemu` runs guest code (boot, init-warm, FW, sample-selection). "Node" in MNQ means a *full-system node* (one simulated machine), not a NUMA node inside one machine.
 >
-> The two barriers couple at exactly one place: the PWQ barrier-leader writes `QEMU_CLOCK_VIRTUAL` (§4); the MNQ layer reads that clock when stamping outgoing messages and gating quantum-boundary sync. The MNQ `engine->paused` is *supposed* to gate PWQ clock advance, but at the time of writing that hand-off is not implemented cooperatively on the PWQ side — see the `multi-node` skill for the MNQ side.
+> The two barriers couple at exactly one place: the PWQ barrier-leader writes `QEMU_CLOCK_VIRTUAL` (§4); the MNQ layer reads that clock when stamping outgoing messages and gating quantum-boundary sync. The MNQ `engine->paused` is *supposed* to gate PWQ clock advance, but at the time of writing that hand-off is not implemented cooperatively on the PWQ side; [MULTI_NODE.md](MULTI_NODE.md) covers the MNQ side.
 
 This doc explains how `fw-qemu` enforces PWQ — the quantum *between cores within a single QEMU process* — how that differs between parallel (MTTCG) and non-parallel (RR) modes, how virtual time is sourced in each, and where MNQ reads from it. Read this when you're debugging anything time-related INSIDE ONE MACHINE: missing PWQ barrier releases, drifting per-core timestamps, stuck cores, savevm that won't fire, or weird per-core vtime in checkpoints.
 

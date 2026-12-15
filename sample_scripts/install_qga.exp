@@ -14,7 +14,7 @@
 
 set timeout 600
 
-# Wall-clock budgets for connect/wait operations (seconds). See expect-scripts skill.
+# Wall-clock budgets for connect/wait operations (seconds).
 set BUDGET_INITIAL_S        10
 set BUDGET_DEFAULT_S         5
 set BUDGET_CHECKPOINTING_S 1800

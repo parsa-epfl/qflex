@@ -254,7 +254,7 @@ def parse_one_result(folder_name: str):
 
         core_cycles = [-1] * MAX_CORES  # New: extract cycles from log
 
-        # Additive diagnostic instrumentation (log-only; existing columns unchanged).
+        # Diagnostic counters scraped from the log.
         spin_cycles = [-1] * MAX_CORES
         wfi_cycles = [-1] * MAX_CORES
         spins = [-1] * MAX_CORES
@@ -373,7 +373,7 @@ def parse_one_result(folder_name: str):
                         continue
                     core_cycles[core_idx] = int(line.split()[1])
 
-                # --- Additive diagnostic scrapes (log-only) ---
+                # Diagnostic counters.
                 if "-uarch-SpinCycles " in line:
                     core_idx = parse_core_idx(line)
                     if core_idx >= MAX_CORES:
@@ -616,7 +616,7 @@ def parse_one_result(folder_name: str):
                     csv_stats["bx_shared_cache_miss_read"][core_id]
                     if csv_stats["bx_shared_cache_miss_read"][core_id] != -1
                     else 0,
-                    # --- Additive diagnostic columns (log-only) ---
+                    # Diagnostic columns.
                     spin_cycles[core_id] if spin_cycles[core_id] != -1 else 0,
                     wfi_cycles[core_id] if wfi_cycles[core_id] != -1 else 0,
                     spins[core_id] if spins[core_id] != -1 else 0,

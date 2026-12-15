@@ -1,11 +1,11 @@
-"""Real-run tests that verify the dev docker image has the fixes the user
-previously applied by hand from multi-node-dc/fixes.sh and docker_fixes.sh.
+"""Real-run tests that verify the dev docker image ships the tools the
+pipeline and its profiling workflow need.
 
 Each test asserts one image-baked invariant and is independent of the others —
 if one regresses we want to see exactly which fix dropped out.
 
-Same gate as tests/test_real_runs.py: enabled by default; set
-QFLEX_REAL_RUN_TESTS=1 to enable, plus docker reachable + qflex image local.
+Same gate as the other real-run tests: set QFLEX_REAL_RUN_TESTS=1, with docker
+reachable and the qflex image present locally.
 Reuses the session-scoped `dev_container` fixture from tests/conftest.py so
 every assertion runs against the same long-lived container.
 """
@@ -42,19 +42,18 @@ def _ok(r, what):
 
 
 # ---------------------------------------------------------------------------
-# Packages added by fixes.sh that used to be missing.
+# Packages the pipeline needs at run time.
 # ---------------------------------------------------------------------------
 
 def test_iputils_ping_installed(dev_container):
-    """`ping` from iputils-ping must be on PATH — used to be the very first
-    thing the user installed by hand after every `./dep start-docker`."""
+    """`ping` from iputils-ping must be on PATH; the guest-reachability checks use it."""
     r = _exec_in_container("command -v ping", timeout=15)
     _ok(r, "command -v ping")
     assert "/ping" in r.stdout, f"unexpected `command -v ping` output: {r.stdout!r}"
 
 
 # ---------------------------------------------------------------------------
-# Profiling toolchain (perf + Rust + inferno) — fixes.sh L77-81.
+# Profiling toolchain (perf + Rust + inferno).
 # ---------------------------------------------------------------------------
 
 def test_perf_resolves_to_a_binary(dev_container):
@@ -82,7 +81,7 @@ def test_rust_toolchain_present(dev_container):
 def test_inferno_binary_on_path(dev_container, binary):
     """`cargo install inferno` should have placed both binaries in $CARGO_HOME/bin
     (which is on PATH). Both are needed for the perf -> folded -> svg/speedscope
-    pipeline that produces the multi-node-dc/out.folded artifacts."""
+    pipeline used to profile the QEMU forks."""
     r = _exec_in_container(f"{binary} --help | head -5", timeout=30)
     _ok(r, f"{binary} --help")
     # Inferno's help text always starts with "Usage:".

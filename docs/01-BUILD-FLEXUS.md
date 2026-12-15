@@ -46,7 +46,7 @@ You can both build docker and use it to run qflex through docker.
 ./dep build-docker [--debug]      # the Dockerfiles run the Makefile targets above
 ```
 
-The debug flag can be empty or set as debug to have the image be built in debug mode.
+Pass `--debug` to build the image in debug mode.
 
 ## Flexus
 

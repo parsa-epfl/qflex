@@ -130,7 +130,7 @@ def test_03_boot_creates_loaded_test_with_workload(dev_container):
     # PDES drain persists every node's CPU+memory into its own per-node qcow2).
     # require_snapshot would `pytest.skip` here — for a post-condition check we
     # want a hard FAIL, so call _qcow2_has_snapshot directly.
-    # One verification per phase (per the user): boot's claim is "loaded-test
+    # One verification per phase: boot's claim is "loaded-test
     # snapshot exists in each per-node qcow2". The file-persistence check
     # (`testN.txt` survives savevm/loadvm) belongs to test_03b — it's the
     # load phase that actually exercises the loadvm path.
@@ -267,8 +267,7 @@ def test_03b_load_verifies_files_and_swaps_workload(dev_container):
         # must all be [ok]. Initial warm-up [noreply]s during the first second
         # (peer hasn't loadvm'd yet) are tolerated; what matters is the
         # snapshot captures the workload running cleanly. == 10 is strict by
-        # design (per the user: "before we checkpoint... there should be no
-        # failure going on anymore").
+        # design: no failure may be in progress when we checkpoint.
         ok_path = f"{exp_folder}/ok_in_last_10.txt"
         assert os.path.exists(ok_path), (
             f"node {n}: missing {ok_path} — settle window or tail-grep step didn't "
@@ -398,7 +397,7 @@ def _assert_fw_produced_snapshots(mounting: str, sample_size: int):
 
 
 def _clean_fw_snapshots_above_zero(mounting: str):
-    """Per the user's spec: after the new FW tests run, remove snapshot_<N> for
+    """After the FW tests run, remove snapshot_<N> for
     N >= 1 (state.zstd + mem dir). snapshot_0 is left in place so test_05's
     require_snapshot still finds init_warmed intact."""
     cmd = " && ".join(

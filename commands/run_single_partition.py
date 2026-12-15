@@ -5,6 +5,8 @@ from .config import ExperimentContext, clone_experiment_context
 from .run_idx import RunIdxCommand
 from .run_progress import progress_channel, node_spec
 
+INTER_UNIT_SETTLE_S = 5
+
 
 # `SequentialGroupExecutor` first so its `__init__(children)` and `execute()`
 # win MRO resolution; `SimulationCommand` adds the sync-asserts mixin. Both
@@ -69,8 +71,8 @@ class RunSinglePartitionCommand(SequentialGroupExecutor, SimulationCommand):
                     use_stdio=self.use_stdio,
                 )
             )
-            # 5-second sleep between indexes to give the system time to recover. TODO fix this
-            children.append(SimpleCMDExecutor("sleep 5"))
+            # let the previous unit's qemu/flexus processes exit before the next one starts
+            children.append(SimpleCMDExecutor(f"sleep {INTER_UNIT_SETTLE_S}"))
         return children
 
     def execute(self, to_stdio=True, run_in_background=False, dry_run: bool = False, *,

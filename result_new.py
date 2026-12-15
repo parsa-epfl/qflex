@@ -602,9 +602,9 @@ def plot_u_ipc_distribution(
     snapshot_total_u_ipc = np.sum(
         interval_ipc_data_u, axis=1
     )  # Sum across cores for each snapshot
-    # Keep-zeros series (existing behavior, preserved): per-snapshot U-IPC summed across cores.
+    # Keep-zeros series: per-snapshot U-IPC summed across cores.
     valid_u_ipc_data = [x for x in snapshot_total_u_ipc]
-    # ADD: busy-window (drop-zeros) series — mirrors result.py's OMMIT_ZERO (drop NaN and <= 0).
+    # Busy-window (drop-zeros) series: drop NaN and <= 0, as result.py does.
     busy_u_ipc_data = [x for x in snapshot_total_u_ipc if (not math.isnan(x)) and x > 0]
     n_dropped = len(snapshot_total_u_ipc) - len(busy_u_ipc_data)
     if n_dropped > 0:
@@ -636,7 +636,7 @@ def plot_u_ipc_distribution(
         current_sample_size = len(valid_u_ipc_data)
         is_sample_size_enough = current_sample_size >= required_sample_size
 
-        # ADD: busy-window (drop-zeros) stats — the busy-cycle U-IPC (what result.py reports).
+        # Busy-window (drop-zeros) stats: the busy-cycle U-IPC that result.py reports.
         if len(busy_u_ipc_data) > 0:
             busy_average_u_ipc = float(np.mean(busy_u_ipc_data))
             busy_cv = (
@@ -649,8 +649,7 @@ def plot_u_ipc_distribution(
             busy_average_u_ipc, busy_cv = 0.0, float("inf")
             busy_required_sample_size, busy_current_sample_size = float("inf"), 0
 
-        # Plot the original (keep-zeros) distribution UNCHANGED, then ADD a second plot for the
-        # busy/drop-zeros distribution. Two plots total; the first is exactly as before.
+        # Two plots: the keep-zeros distribution and the busy (drop-zeros) distribution.
         if plot_enabled:
             title = plot_title if plot_title else "U-IPC Distribution"
             _plot_single_distribution(valid_u_ipc_data, title, plot_enabled)
@@ -887,9 +886,8 @@ def display_results_table(results: dict):
 
     console.print(summary_table)
 
-    # ADD — SEPARATE second table (the keep-zeros "Summary Statistics" above is unchanged):
-    # busy-window / drop-zeros U-IPC = busy-cycle efficiency over snapshots that did user work
-    # (idle/zero/NaN snapshots excluded), matching result.py's OMMIT_ZERO.
+    # Second table: busy-window / drop-zeros U-IPC, the busy-cycle efficiency over snapshots that did
+    # user work (idle/zero/NaN snapshots excluded), as result.py reports it.
     if results.get("busy_average_u_ipc") is not None:
         busy_table = Table(title="Summary Statistics (busy / drop-zeros U-IPC)", box=box.DOUBLE)
         busy_table.add_column("Metric", style="cyan")
@@ -1032,7 +1030,7 @@ def analyze_sampling_unit(
                 measurement_data, index, valid_cores
             )
             group_table.add_row("Weighted Harmonic IPC", f"{weighted_harmonic_ipc:.4f}")
-            # ADD accurate-idle variant (wfi_cycles) next to the legacy one (halted_cycles ~0 idle).
+            # Idle-accurate variant (wfi_cycles) next to the legacy one (halted_cycles).
             whi_wfi = calculate_weighted_harmonic_average(
                 measurement_data, index, valid_cores, idle_source="wfi"
             )
@@ -1051,7 +1049,7 @@ def analyze_sampling_unit(
 
             console.print(group_table)
 
-            # ADD second per-group table for the busy / drop-zeros distribution (pairs with 2nd plot).
+            # Second per-group table for the busy / drop-zeros distribution (pairs with the second plot).
             g_busy = [x for x in snapshot_group_u_ipc if (not math.isnan(x)) and x > 0]
             if g_busy:
                 gb_avg = float(np.mean(g_busy))
@@ -1138,7 +1136,7 @@ def analyze_sampling_unit(
             measurement_data, index
         )
         all_cores_table.add_row("Weighted Harmonic IPC", f"{weighted_harmonic_ipc:.4f}")
-        # ADD accurate-idle variant (wfi_cycles) next to the legacy one (halted_cycles ~0 idle).
+        # Idle-accurate variant (wfi_cycles) next to the legacy one (halted_cycles).
         whi_wfi_all = calculate_weighted_harmonic_average(
             measurement_data, index, idle_source="wfi"
         )
@@ -1162,8 +1160,7 @@ def analyze_sampling_unit(
             "diverge once the core idles (e.g. single-node WS, ~8% idle).[/dim]"
         )
 
-        # ADD second all-cores table for the busy / drop-zeros distribution — pairs with the second
-        # (busy) plot. The table above (keep-zeros) is unchanged.
+        # Second all-cores table for the busy / drop-zeros distribution (pairs with the second plot).
         busy_data = [x for x in snapshot_total_u_ipc if (not math.isnan(x)) and x > 0]
         if busy_data:
             b_avg = float(np.mean(busy_data))
@@ -1307,7 +1304,7 @@ def report_diagnostics(
     csv_path: str, index: int, sampling_unit_size: int,
     core_groups: list[list[int]] | None = None,
 ):
-    """Print per-core diagnostic tables for the all-three-shrink investigation."""
+    """Print per-core diagnostic tables for the measurement window."""
     result = _diag_window_totals(csv_path, index, sampling_unit_size)
     if result is None:
         return
@@ -1466,14 +1463,6 @@ def report_diagnostics(
                     Text("✓", style="green") if ok2 else Text("✗", style="red"),
                     f"{int(cyc)}", f"{cyc / FREQ_GHZ:.0f}")
     console.print(inv)
-
-    console.print(Panel(
-        "[yellow]Not available from timing stats (need guest/faban logs or new "
-        "PDES instrumentation): measured RTT, requests-completed / p99, cross-node "
-        "PDES message conservation, bytes/drops, context-switch/futex, user/kernel "
-        "cycle split.[/yellow]",
-        title="Out of scope", border_style="yellow",
-    ))
 
 
 def report_per_core_commits(index, sampling_unit_size, run_glob="run/partition_*/result_*"):

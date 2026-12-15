@@ -18,7 +18,7 @@
 # The 5 s settles after login, after ls, and after savevm are host wall-clock
 # (Tcl `sleep`) — they give per-node guest activity room to settle and the
 # follower's per-node `save_snapshot()` time to finalise before `quit` tears
-# down PDES. See the `expect-scripts` skill.
+# down PDES.
 #
 # For SINGLE-NODE setups, use boot_savevm_booted.exp instead — this template
 # adds multi-node-specific budgets and pauses that aren't useful single-node.

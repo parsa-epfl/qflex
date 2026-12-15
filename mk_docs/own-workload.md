@@ -24,7 +24,7 @@ Without a prebuilt workload, `qflex.args` describes the machine and the workload
 --doubled-vcpu
 --quantum-size 1000
 --llc-size-per-tile-mb 2
---parallel
+--is-parallel
 --network none
 --memory-gb 32
 --workload-name web-search

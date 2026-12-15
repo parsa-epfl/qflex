@@ -23,7 +23,7 @@
 # The 5 s settles after the post-loadvm prompt nudge, after ls, and after
 # savevm are host wall-clock (Tcl `sleep`) — they give per-node guest activity
 # room to settle and the follower's per-node `save_snapshot()` time to
-# finalise before `quit` tears down PDES. See the `expect-scripts` skill.
+# finalise before `quit` tears down PDES.
 #
 # For SINGLE-NODE setups, use load_savevm_loaded.exp instead.
 

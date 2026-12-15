@@ -163,7 +163,7 @@ def assert_two_node_master_first(blocks, leaf_cls_name: str,
 
     Pairs leaves by (phase[, part, idx]) and asserts: master has no [py-wait]; node 1
     waits exactly on master's matching .started; master appears before node 1 in
-    dispatch order. See the testing skill for the full rationale."""
+    dispatch order."""
     leaves = [b for b in blocks if b.cls_name == leaf_cls_name]
     assert len(leaves) >= 2, (
         f"expected at least 2 {leaf_cls_name} leaves, got {len(leaves)}: "
@@ -448,7 +448,7 @@ def dev_container():
 
     Working folder is read from REAL_RUN_CONFIG's resolved working_folder;
     override via QFLEX_WORKING_FOLDER. Image variant defaults to --worm --debug
-    (the user's standard); override via QFLEX_REAL_RUN_WORM / QFLEX_REAL_RUN_DEBUG.
+    (the default); override via QFLEX_REAL_RUN_WORM / QFLEX_REAL_RUN_DEBUG.
 
     Always `./dep stop-docker` first to clear any leftover container from a
     prior crashed run.

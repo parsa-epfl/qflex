@@ -15,7 +15,7 @@
 # The 5 s settles after the post-loadvm prompt nudge, after ls, and after
 # savevm are host wall-clock (Tcl `sleep`) — they give per-node guest activity
 # room to settle and the follower's per-node `save_snapshot()` time to
-# finalise before `quit` tears down PDES. See the `expect-scripts` skill.
+# finalise before `quit` tears down PDES.
 #
 # For SINGLE-NODE setups, use conf/WS/single_node/expects/load_savevm_loaded_single.exp.j2 instead.
 #
@@ -409,11 +409,11 @@ expect {
     "(qemu) "
 }
 
-# Confirm the SECOND log 7 — Load.log already contains the first one from
-# `savevm loaded-server`, so we wait for count >= 2.
-puts "master: savevm loaded returned; polling Load.log for second the savevm completion line..."
+# Load.log already holds the completion line of `savevm loaded-server`; this wait only
+# returns once the `savevm loaded` line is there too.
+puts "master: savevm loaded returned; polling Load.log for the savevm loaded completion line..."
 wait_for_substring "$exp_folder/Load.log" "savevm loaded: complete" $BUDGET_CHECKPOINTING_S
-puts "master: saw second the savevm completion line — savevm-loaded finalised."
+puts "master: saw the savevm loaded completion line — savevm-loaded finalised."
 
 # 10 s host settle, then write the final sentinel.
 sleep 10

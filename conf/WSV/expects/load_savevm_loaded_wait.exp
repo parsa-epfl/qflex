@@ -3,7 +3,7 @@
 # brings up the PDES NIC, ping-verifies the wire to master (0-drop required),
 # waits for master's server-ready sentinel, runs the faban client on the
 # serial spawn targeting 192.168.100.1, waits for `Ramp up completed`, signals
-# master, then waits for its OWN per-node the savevm completion line (PDES drain cascade)
+# master, then waits for its own per-node `savevm loaded: complete` line (PDES drain cascade)
 # before sleeping 60s and exiting.
 #
 # Pair with conf/WSV/expects/load_savevm_loaded_master.exp on node 0.

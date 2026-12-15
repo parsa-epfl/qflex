@@ -5,7 +5,7 @@ description: Use ONLY when debugging the FINAL, overall result of a COMPLETED qf
 
 # Examining a finished qflex experiment (post-run result forensics)
 
-Always, Even if you make assumptions from this skill file, double check with user again.
+Confirm any assumption drawn from this file with the user before acting on it.
 
 Read-only checklist for explaining/validating the **final** result of a completed run, or
 comparing two finished runs. Everything here is `Read`/`grep`/`ps` — never edit configs or kill
@@ -158,7 +158,7 @@ Rules of thumb:
 `grep` each phase's `*.log`/`*.err` + `expect_log.txt` + `qemu_serial.log`:
 - **Real problems:** `out of memory|oom-kill|cannot allocate` (guest OOM), `segfault|Aborted|core
   dumped`, `Unable to set parameter|no parameter named` (a flexus.set silently defaulted — the
-  EstimatedIPC class), missing end markers (the savevm completion line (`savevm <name>: complete`), `Generate N snapshots`), empty
+  EstimatedIPC class), missing end markers (the `savevm <name>: complete` line, `Generate N snapshots`), empty
   where-it-shouldn't-be files.
 - **Benign noise (do NOT raise as failures):** Solr/ZooKeeper startup transients (`Connection
   refused`/`SessionExpired` during cloud bring-up), logger *class-name* dumps in a JSON stack-trace

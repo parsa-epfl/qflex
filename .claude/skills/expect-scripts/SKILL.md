@@ -465,7 +465,7 @@ proc wait_for_substring {path needle budget_seconds} {
 }
 
 # ... after login + ls + 5 s settle:
-wait_for_substring "$exp_folder/Boot.log" "savevm completion line" $BUDGET_CHECKPOINTING_S
+wait_for_substring "$exp_folder/Boot.log" "savevm booted: complete" $BUDGET_CHECKPOINTING_S
 exit 0
 ```
 

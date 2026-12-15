@@ -79,7 +79,7 @@ case "$TARGET" in
         exec just flexus "$TARGET"
         ;;
     *)
-        echo "Never heard of '${TARGET}'" >&2
+        echo "Unknown target '${TARGET}'" >&2
         exit 1
         ;;
 esac
