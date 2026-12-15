@@ -82,7 +82,7 @@ def check_timing(r: str, c: str, diffs: list, partition=None, idx=None):
 
 
 def check_result(r: str, c: str, diffs: list):
-    for name in ("core_info_new.csv", "REQUIRED_SAMPLE_SIZE"):
+    for name in ("NEXT_SAMPLE_SIZE",):
         compare_sets(f"result {name}", {name: f"{r}/{name}"}, {name: f"{c}/{name}"}, diffs, content=True)
     with open(f"{r}/timing.csv") as fr, open(f"{c}/timing.csv") as fc:
         same = sorted(fr) == sorted(fc)

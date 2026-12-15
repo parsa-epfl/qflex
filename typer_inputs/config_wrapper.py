@@ -94,7 +94,7 @@ def _config_param() -> inspect.Parameter:
             "-c",
             help=(
                 f"Path to a YAML config file. If set (or ${CONFIG_ENV_VAR} is exported), "
-                "the YAML is used to build the experiment context and per-field flags are ignored."
+                "the YAML builds the experiment context; per-field flags passed explicitly override its values."
             ),
         ),
     ]

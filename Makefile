@@ -78,7 +78,7 @@ KRAKEN_WIRING_PATTERN = (FLEXUS_INSTANTIATE_COMPONENT_ARRAY\( MemoryLoopback, th
 # Build one simulator for one memory-controller count into kraken_out/mem<MEM>/: make kraken-one SIM=knottykraken MEM=2 MODE=release
 kraken-one:
 ifndef MODE
-	$(error MODE is not set. Usage: make kraken MODE=debug|release)
+	$(error MODE is not set. Usage: make kraken-one SIM=<sim> MEM=<n> MODE=debug|release)
 endif
 	wiring=flexus/target/$(SIM)/wiring.cpp; \
 	if grep -qE '$(KRAKEN_WIRING_PATTERN)' $$wiring; then cp $$wiring $$wiring.orig; sed -i -E 's/$(KRAKEN_WIRING_PATTERN)/\1$(MEM) );/' $$wiring; fi; \
@@ -105,7 +105,7 @@ bxdb:
 
 flexus-clean-build:
 ifndef MODE
-	$(error MODE is not set. Usage: make flexus-config MODE=debug|release)
+	$(error MODE is not set. Usage: make flexus-clean-build MODE=debug|release)
 endif
 	make flexus-build MODE=$(MODE) && \
 	conan cache clean -v && \
@@ -113,7 +113,7 @@ endif
 
 timing-qemu-config:
 ifndef MODE
-	$(error MODE is not set. Usage: make timing-qemu-build MODE=debug|release)
+	$(error MODE is not set. Usage: make timing-qemu-config MODE=debug|release)
 endif
 	cd timing-qemu && \
 	./configure --target-list=aarch64-softmmu       \
