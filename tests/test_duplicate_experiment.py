@@ -82,6 +82,7 @@ def _run(args):
     return subprocess.run(
         [sys.executable, QFLEX_PATH, "duplicate-experiment", *args],
         cwd=REPO_ROOT, capture_output=True, text=True, timeout=60,
+        env={**os.environ, "COLUMNS": "250"},  # Rich wraps the traceback at the terminal width
     )
 
 
