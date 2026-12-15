@@ -136,6 +136,7 @@ def next_prime(n: int) -> int:
 
 
 def main():
+    global INTERVAL
     parser = argparse.ArgumentParser(
         description="Analyze the sampling error of the detailed simulation from timing.csv",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -146,6 +147,7 @@ Examples:
         """,
     )
     parser.add_argument("--timing-csv", default="./timing.csv", help="Path to timing.csv produced by collect.py (default: ./timing.csv)")
+    parser.add_argument("--interval", type=int, default=INTERVAL, help="sys_cycles per timing.csv row, the experiment's stat_interval_cycles (default: 100000)")
     parser.add_argument("-u", "--unit-size", type=int, default=1, help="Size of sampling unit in terms of INTERVAL (default: 1)")
     parser.add_argument("-i", "--index", type=int, default=2, help="Index of the sampling unit to analyze (default: 2)")
     parser.add_argument("--start-interval", type=int, default=None, help="Analyze the unit-size intervals starting at this interval instead of unit --index (warming prefix not a multiple of the unit)")
@@ -154,6 +156,7 @@ Examples:
     parser.add_argument("--error", type=float, default=0.05, help="Acceptable sampling error (default: 0.05)")
     parser.add_argument("--plot", action=argparse.BooleanOptionalAction, default=True, help="Plot the U-IPC distribution (default: True)")
     args = parser.parse_args()
+    INTERVAL = args.interval
 
     console.print(Panel.fit("[bold green]Measurement Data Analysis Tool[/bold green]", border_style="green"))
     console.print(f"[cyan]Parsing measurement data from {args.timing_csv}...[/cyan]")

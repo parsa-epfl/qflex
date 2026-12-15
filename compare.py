@@ -31,6 +31,7 @@ def main():
     parser.add_argument("mode", choices=["pair", "chain"], help="pair: baseline candidate; chain: ordered list, consecutive steps + total + share of the total per step")
     parser.add_argument("timing_csvs", nargs="+", metavar="timing.csv")
     parser.add_argument("--names", nargs="+", help="Labels for the experiments (default: parent folder names)")
+    parser.add_argument("--interval", type=int, default=result.INTERVAL, help="sys_cycles per timing.csv row (default: 100000)")
     parser.add_argument("-u", "--unit-size", type=int, default=1, help="Size of sampling unit in terms of INTERVAL (default: 1)")
     parser.add_argument("-i", "--index", type=int, default=2, help="Index of the sampling unit to analyze (default: 2)")
     parser.add_argument("--start-interval", type=int, default=None, help="Analyze the unit-size intervals starting at this interval instead of unit --index")
@@ -39,6 +40,7 @@ def main():
     parser.add_argument("--error", type=float, default=0.05, help="Acceptable half-width relative to the estimate (default: 0.05)")
     parser.add_argument("--simultaneous", action="store_true", help="Bonferroni z: all diff statements hold together at the confidence level")
     args = parser.parse_args()
+    result.INTERVAL = args.interval
     assert args.mode == "chain" or len(args.timing_csvs) == 2, "pair takes exactly two timing.csv files"
     assert len(args.timing_csvs) >= 2, "need at least two timing.csv files"
     names = args.names or [os.path.basename(os.path.dirname(os.path.abspath(p))) for p in args.timing_csvs]

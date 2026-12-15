@@ -87,7 +87,7 @@ def window_flags(exp: ExperimentContext) -> str:
     """result.py / compare.py flags selecting the measurement window, core groups and error bound of an experiment."""
     start, count = measured_unit(exp)
     core_groups_arg = f'--core-groups "{exp.workload.core_groups_arg()}"' if exp.workload.core_groups_arg() else ""
-    return f"--unit-size {count} --start-interval {start} {core_groups_arg} --error {exp.acceptable_error}"
+    return f"--unit-size {count} --start-interval {start} --interval {exp.stat_interval_cycles} {core_groups_arg} --error {exp.acceptable_error}"
 
 
 class RunResultCommand(Executor):
