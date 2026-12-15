@@ -85,7 +85,7 @@ Both are Typer apps; run with `--help` for full options.
 
 - [./dep](dep) — host-side. Builds and starts the QFlex Docker dev container.
   - `./dep build-docker [--debug] [--worm] [--push]`
-  - `./dep start-docker --mounting-folder <path> [--debug] [--worm] [--mount <host>[:<container>]]... [--start-directory <dir>]` — `--debug` mounts the checkout over `/home/dev/qflex` (live code); without it only the mounting folder and the `--mount` paths are mounted and the image's code runs.
+  - `./dep start-docker --mounting-folder <path> [--debug] [--worm] [--mount <host>[:<container>]]... [--start-directory <dir>]` — `--debug` mounts the checkout over `/home/dev/qflex` (live code); without it only the mounting folder and the `--mount` paths are mounted and the image's code runs. The container gets `QFLEX_WORKING_FOLDER=<path>`, so the `conf/` YAMLs default to the mounted folder.
   - **Before running `./dep build-docker`, ASK the user: debug or release? worm or no-worm?** Never pass `--push`.
 - [./qflex](qflex) — runs **inside** the container; orchestrates the simulation pipeline (see Pipeline below).
 

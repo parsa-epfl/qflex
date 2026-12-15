@@ -10,6 +10,7 @@ def _cmd(**kwargs) -> str:
 def test_release_mounts_only_the_mounting_folder():
     cmd = _cmd()
     assert "-v /data/exp:/data/exp" in cmd
+    assert "-e QFLEX_WORKING_FOLDER=/data/exp" in cmd
     assert "/home/dev/qflex" not in cmd
 
 

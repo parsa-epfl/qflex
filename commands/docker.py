@@ -85,6 +85,7 @@ class DockerStarter(Executor):
 
     def cmd(self) -> str | list[str]:
         cwd = os.getcwd()
+        # The mounting folder is the working folder: exported so the conf/ YAMLs default to it inside the container.
         mounts = [f"-v {self.mounting_folder}:{self.mounting_folder}"]
         if self.debug:
             # The checkout shadows the image's copy of the code; the image keeps its build outputs under /opt/qflex.
@@ -117,6 +118,7 @@ class DockerStarter(Executor):
         return f"""
         docker run {attach_flags} --entrypoint /bin/bash \
         {' '.join(mounts)} \
+        -e QFLEX_WORKING_FOLDER={self.mounting_folder} \
         --security-opt seccomp=unconfined \
         --cap-add SYS_PTRACE --cap-add SYS_ADMIN \
         --pid=host \

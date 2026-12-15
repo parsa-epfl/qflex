@@ -105,7 +105,8 @@ symbolic link.
     ```
 
     `--mounting-folder` mounts `<WORK_DIR>` into the container **at the same path**, so the images and experiments stay
-    on your machine and `--working-folder <WORK_DIR>` works the same inside and outside the container. If
+    on your machine and `--working-folder <WORK_DIR>` works the same inside and outside the container; the
+    container also gets `QFLEX_WORKING_FOLDER=<WORK_DIR>`, which the YAML configs under `conf/` default to. If
     `<WORK_DIR>/images` is a symbolic link to another disk, mount that disk too, or the link is broken inside the
     container.
 
@@ -147,8 +148,8 @@ symbolic link.
     | `WormCache/` | WormCache source, built for each experiment (only in the `--worm` image) |
     | `out/build-env` | `native`: experiments build WormCache with the container's cargo |
 
-    The image provides the binaries; `dep start-docker` mounts the CLI (`qflex`, `commands/`, `templates/` and the
-    helper scripts) from your checkout over them. Then, in the container:
+    The image provides the binaries and its own copy of the CLI; `dep start-docker` mounts only `<WORK_DIR>` (add
+    `--debug` to run the CLI from your checkout instead, `--mount HOST[:CONTAINER]` for more folders). Then, in the container:
 
     <!-- termynal -->
     ```bash

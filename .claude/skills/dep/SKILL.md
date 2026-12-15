@@ -70,6 +70,7 @@ host mounting_folder              →  same absolute path inside the container
                                      (NOT remapped — paths in YAML / CLI Just Work either way)
 with --debug: host cwd (the checkout) →  /home/dev/qflex   (live code; shadows the image's copy)
 each --mount HOST[:CONTAINER]     →  CONTAINER (default: same path as HOST); repeatable
+env QFLEX_WORKING_FOLDER=<mounting_folder>   (the conf/ YAMLs default their working_folder to it)
 ```
 
 Without `--debug` the image's own copy of the code runs. The image keeps its build outputs (`fw-qemu-saved/`,
