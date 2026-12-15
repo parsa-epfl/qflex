@@ -8,7 +8,6 @@ FROM ${BASE_IMAGE}
 WORKDIR /home/dev/qflex
 
 
-# TODO add a check later to make sure qflex folder it self is never mounted, as we need the binaries, or change where they are craeted
 # TODO address the two qemu versions
 COPY ./timing-qemu /home/dev/qflex/timing-qemu
 COPY ./fw-qemu /home/dev/qflex/fw-qemu
@@ -37,6 +36,9 @@ RUN test -x fw-qemu-saved/build/qemu-system-aarch64 \
 # Flexus stays -O3 here: the pre-merge debug image shipped out/lib/Release kraken libs; -O0 Flexus is ~10x slower per cycle.
 RUN make flexus-config && make kraken MODE=release
 
-
+# Build outputs live outside the source tree so `./dep start-docker --debug` can mount a checkout over
+# /home/dev/qflex; the QEMU binaries find libbxdb.so through ld.so.conf (their RUNPATH names the old place).
+RUN mkdir -p /opt/qflex/bxdb && mv fw-qemu-saved timing-qemu-saved kraken_out /opt/qflex/ && mv bxdb/target /opt/qflex/bxdb/target \
+ && echo /opt/qflex/bxdb/target/release > /etc/ld.so.conf.d/qflex.conf && ldconfig
 
 CMD ["bash"]

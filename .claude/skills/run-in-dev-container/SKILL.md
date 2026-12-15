@@ -118,7 +118,7 @@ Default to dry-run when adding tests; default to real runs only when the user as
 - **`--shm-size=64g` is required for multi-node.** The default 64m breaks PDES silently. `start-docker --background` keeps the same flag as the interactive variant, but if you ever construct your own docker invocation, don't shrink it.
 - **Stale `/dev/shm/pdes_*` from a crashed prior run.** Multi-node real runs that crashed leave shm files behind; the master removes them when it starts, so only make sure no qemu of the crashed run is still alive (kill it by PID).
 - **Multi-node tmux mode (`interactive_tmux: true`) doesn't fit `./dep exec`.** That path needs a tmux server attached to a tty; the bg container has no tty. For the tmux interactive workflow the user must use `./dep start-docker` (no `--background`) first, then run `./qflex boot ...` inside.
-- **Path A scripts can be invoked via `./dep exec`** — the `interaction_script` runs alongside QEMU inside the container. `sample_scripts/` IS mounted into the container at `/home/dev/qflex/sample_scripts/`, so `--interaction-script /home/dev/qflex/sample_scripts/login_and_ls.exp` works.
+- **Path A scripts can be invoked via `./dep exec`** — the `interaction_script` runs alongside QEMU inside the container. with `--debug` the checkout (incl. `sample_scripts/`) is mounted at `/home/dev/qflex/`, so `--interaction-script /home/dev/qflex/sample_scripts/<x>.exp` runs the host's copy; without `--debug` the image's copy is used.
 - **Don't forget `stop-docker` at the end.** A stray `qflex-dev` container blocks the next session start. Tests should always teardown in a fixture finally-block.
 
 ## Wiring this into a test

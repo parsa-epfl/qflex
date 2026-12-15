@@ -64,9 +64,9 @@ class DockerStarter(Executor):
                  background: bool = False,
                  container_name: str = DEFAULT_CONTAINER_NAME,
                  image_version: str = None,
-                 dev: bool = False):
+                 extra_mounts: list[str] | None = None):
         self.debug = debug
-        self.dev = dev
+        self.extra_mounts = extra_mounts or []
         self.worm = worm
         self.version = image_version if image_version is not None else get_version()
         self.docker_image_name = f"ghcr.io/parsa-epfl/qflex:{get_docker_image_name(debug=self.debug, worm=self.worm)}-{self.version}"
@@ -85,52 +85,16 @@ class DockerStarter(Executor):
 
     def cmd(self) -> str | list[str]:
         cwd = os.getcwd()
-
-        # if images folder doesn't exist load it
-        if not os.path.isdir(self.images_folder):
-            os.makedirs(self.images_folder)
-            # download alpine image
-
-
-        commands_mount = f" -v {cwd}/commands:/home/dev/qflex/commands"
-        if not os.path.isdir('./commands'):
-            commands_mount = ''
-
-        binary_mount = f" -v {cwd}/qflex:/home/dev/qflex/qflex "
-        if not os.path.exists('./qflex'):
-            binary_mount = ''
-
-        qflex_args = ''
-        if os.path.exists(f'{cwd}/qflex.args'):
-            qflex_args = f'-v {cwd}/qflex.args:/home/dev/qflex/qflex.args '
-
-        assert os.path.exists(f'{cwd}/QEMU_EFI.fd'), "QEMU_EFI.fd file not found in the current directory."
-        assert os.path.exists(f'{cwd}/templates'), "templates folder not found in the current directory."
-        assert os.path.exists(f'{cwd}/typer_inputs'), "typer_inputs folder not found in the current directory."
-        assert os.path.exists(f'{cwd}/commands'), "commands folder not found in the current directory."
-        assert os.path.exists(f'{cwd}/partition.py'), "partition.py file not found in the current directory."
-        assert os.path.exists(f'{cwd}/result.py'), "result.py file not found in the current directory."
-        assert os.path.exists(f'{cwd}/collect.py'), "collect.py file not found in the current directory."
-        assert os.path.exists(f'{cwd}/training_model.py'), "training_model.py file not found in the current directory."
-        assert os.path.exists(f'{cwd}/training_by_asid.py'), "training_by_asid.py file not found in the current directory."
-        
-        micro_scripts = ''
-        if os.path.exists(f'{cwd}/micro_scripts'):
-            micro_scripts = f'-v {cwd}/micro_scripts:/home/dev/qflex/micro_scripts '
-
-        sample_scripts = ''
-        if os.path.exists(f'{cwd}/sample_scripts'):
-            sample_scripts = f'-v {cwd}/sample_scripts:/home/dev/qflex/sample_scripts '
-
-        tests_mount = ''
-        if os.path.exists(f'{cwd}/tests'):
-            tests_mount = f'-v {cwd}/tests:/home/dev/qflex/tests '
-
-        # --dev: the host's submodule sources and build files shadow the image's copies (rebuild in place with make).
-        dev_mounts = ''
-        if self.dev:
-            dev_mounts = ' '.join(f'-v {cwd}/{d}:/home/dev/qflex/{d}' for d in
-                                  ('flexus', 'fw-qemu', 'timing-qemu', 'qemu-pdes', 'WormCache', 'Makefile', 'requirements.txt'))
+        mounts = [f"-v {self.mounting_folder}:{self.mounting_folder}"]
+        if self.debug:
+            # The checkout shadows the image's copy of the code; the image keeps its build outputs under /opt/qflex.
+            assert os.path.exists(f"{cwd}/qflex") and os.path.isdir(f"{cwd}/commands"), \
+                "--debug mounts the current directory over /home/dev/qflex: run ./dep from a qflex checkout."
+            mounts.append(f"-v {cwd}:/home/dev/qflex")
+        for spec in self.extra_mounts:
+            host, _, target = spec.partition(":")
+            host = os.path.abspath(host)
+            mounts.append(f"-v {host}:{target or host}")
 
         # Background mode: detach + name the container + keep it alive so subsequent
         # `./dep exec` calls land inside the same container. tail -f /dev/null is the
@@ -152,26 +116,7 @@ class DockerStarter(Executor):
         # TODO make shared memory size equal to 512 * number of partitions
         return f"""
         docker run {attach_flags} --entrypoint /bin/bash \
-        -v {self.mounting_folder}:{self.mounting_folder} \
-        -v {cwd}/QEMU_EFI.fd:/home/dev/qflex/QEMU_EFI.fd \
-        -v {cwd}/templates:/home/dev/qflex/templates \
-        -v {cwd}/typer_inputs:/home/dev/qflex/typer_inputs \
-        -v {cwd}/dep_injection:/home/dev/qflex/dep_injection \
-        -v {cwd}/commands:/home/dev/qflex/commands \
-        {qflex_args} \
-        -v {cwd}/partition.py:/home/dev/qflex/partition.py \
-        -v {cwd}/result.py:/home/dev/qflex/result.py \
-        -v {cwd}/conf:/home/dev/qflex/conf \
-        -v {cwd}/qflex:/home/dev/qflex/qflex \
-        -v {cwd}/collect.py:/home/dev/qflex/collect.py \
-        -v {cwd}/compare.py:/home/dev/qflex/compare.py \
-        -v {cwd}/result_new.py:/home/dev/qflex/result_new.py \
-        {dev_mounts} \
-        {sample_scripts} \
-        {tests_mount} \
-        -v {cwd}/training_model.py:/home/dev/qflex/training_model.py \
-        -v {cwd}/training_by_asid.py:/home/dev/qflex/training_by_asid.py \
-        {micro_scripts} \
+        {' '.join(mounts)} \
         --security-opt seccomp=unconfined \
         --cap-add SYS_PTRACE --cap-add SYS_ADMIN \
         --pid=host \
@@ -179,9 +124,8 @@ class DockerStarter(Executor):
         --shm-size=64g \
         {dns_flags} \
         {self.start_directory} \
-        {commands_mount} {binary_mount} {self.docker_image_name}{tail}
+        {self.docker_image_name}{tail}
         """
-
 
 class DockerExec(Executor):
     """Run a single command inside the long-running QFlex dev container that was

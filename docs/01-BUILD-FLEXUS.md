@@ -7,8 +7,8 @@ This part focus on building __Flexus__
 ## Docker and the Makefile (the main path)
 
 `./dep build-docker [--debug] [--worm]` builds the image; its Dockerfiles run the Makefile targets, which are also
-what you use inside the container to rebuild one component (`./dep start-docker --dev` mounts your sources over
-the image's copies):
+what you use inside the container to rebuild one component (`./dep start-docker --debug` mounts your checkout over
+the image's copy):
 
 ```bash
 make bxdb                                   # Rust snapshot database (linked by both QEMUs) + the bxdb CLI

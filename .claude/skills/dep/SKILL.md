@@ -1,6 +1,6 @@
 ---
 name: dep
-description: Use when working with the host-side `./dep` Typer CLI — the launcher that builds the QFlex Docker dev image, starts containers, and execs commands into a long-running one. Covers `./dep build-docker`, `./dep start-docker` (interactive default + `--background` for a detached named container), `./dep exec` (docker exec into the running container, NOT a fresh `docker run --rm`), `./dep stop-docker`, the canonical container name `qflex-dev`, the docker image-name resolution (`get_docker_image_name` + version), the mount layout (host repo → `/home/dev/qflex/...`, host mounting folder mapped at the same path inside, `sample_scripts/` and `tests/` also mounted), and the host-side requirements (`QEMU_EFI.fd`, `templates/`, `typer_inputs/`, `commands/`, `partition.py`, `result.py` must be in cwd). TRIGGER when the user mentions `./dep`, `dep start-docker`, `dep build-docker`, `dep exec`, `dep stop-docker`, dev container, qflex-dev, the worm / debug variants, or asks about the Dockerfile / image tags. SKIP for what to run *inside* the container (qflex-cli / qflex-commands skills) or for the workflow of driving qflex commands against a real container (run-in-dev-container skill).
+description: Use when working with the host-side `./dep` Typer CLI — the launcher that builds the QFlex Docker dev image, starts containers, and execs commands into a long-running one. Covers `./dep build-docker`, `./dep start-docker` (interactive default + `--background` for a detached named container), `./dep exec` (docker exec into the running container, NOT a fresh `docker run --rm`), `./dep stop-docker`, the canonical container name `qflex-dev`, the docker image-name resolution (`get_docker_image_name` + version), the mount layout (host mounting folder at the same path inside; with `--debug` the checkout over `/home/dev/qflex`; repeatable `--mount HOST[:CONTAINER]`), and the host-side requirement (run `./dep` from the checkout for `--debug`). TRIGGER when the user mentions `./dep`, `dep start-docker`, `dep build-docker`, `dep exec`, `dep stop-docker`, dev container, qflex-dev, the worm / debug variants, or asks about the Dockerfile / image tags. SKIP for what to run *inside* the container (qflex-cli / qflex-commands skills) or for the workflow of driving qflex commands against a real container (run-in-dev-container skill).
 ---
 
 # `./dep` — the host-side container launcher
@@ -18,7 +18,7 @@ hand-rolling the equivalent shell.
 
 ```sh
 ./dep build-docker [--debug] [--worm] [--worm-only] [--push] [--no-cache]
-./dep start-docker --mounting-folder <path> [--debug] [--worm] [--start-directory <dir>] [--background] [--container-name qflex-dev]
+./dep start-docker --mounting-folder <path> [--debug] [--worm] [--mount <host>[:<container>]]... [--start-directory <dir>] [--background] [--container-name qflex-dev]
 ./dep exec --command "<bash>" [--container-name qflex-dev] [--working-directory /home/dev/qflex]
 ./dep stop-docker [--container-name qflex-dev]
 ```
@@ -28,7 +28,7 @@ hand-rolling the equivalent shell.
 | Subcommand | What it does | Notes |
 |---|---|---|
 | `build-docker` | `docker buildx` for the dev image (`Dockerfile` → deps + perf/Rust/inferno; `Dockerfile.qemu.{release,debug}` → timing-qemu + fw-qemu + flexus build; optionally `Dockerfile.WormCache`). Tags `ghcr.io/parsa-epfl/qflex:<variant>-<version>`. `--push` pushes to GHCR (auth required). `--no-cache` does a from-scratch rebuild — threads `--no-cache` into every `docker buildx build` step. | Implemented by `DockerBuild` in [commands/docker.py](../../../commands/docker.py). |
-| `start-docker` (default) | `docker run -it --entrypoint /bin/bash <image>` with all the QFlex mounts. Drops the user into an interactive bash inside the container. | Implemented by `DockerStarter` ([commands/docker.py](../../../commands/docker.py)). `--mounting-folder` is required — that path is mounted into the container at the same absolute path. |
+| `start-docker` (default) | `docker run -it --entrypoint /bin/bash <image>` with the mounting folder (and, with `--debug`, the checkout) mounted. Drops the user into an interactive bash inside the container. | Implemented by `DockerStarter` ([commands/docker.py](../../../commands/docker.py)). `--mounting-folder` is required — that path is mounted into the container at the same absolute path. |
 | `start-docker --background` | `docker run -d --name qflex-dev --entrypoint /bin/bash <image> -c "tail -f /dev/null"`. Same mounts as the interactive variant, but detached + named + kept alive. Subsequent `./dep exec` calls land inside this container. | The `tail -f /dev/null` keep-alive is the standard "do nothing forever" idiom. The container stays up until `./dep stop-docker`. |
 | `exec` | `docker exec -w /home/dev/qflex <name> /bin/bash -c "<command>"` against the running container. Fast — no per-call container start. **Requires** `start-docker --background` to have been run first. | New `DockerExec` class in [commands/docker.py](../../../commands/docker.py); uses `shlex.quote` so internal quotes / spaces in the command Just Work. |
 | `stop-docker` | `docker rm -f <name>` — stops + removes in one step. Idempotent (`|| true` swallows the rc when the container doesn't exist). | New `DockerStop` class. |
@@ -63,27 +63,19 @@ E.g. `--worm` (no `--debug`) on version `3.4.0` resolves to `ghcr.io/parsa-epfl/
 
 ## Mount layout
 
-`DockerStarter.cmd()` ([commands/docker.py](../../../commands/docker.py)) bind-mounts every host-side qflex artefact into `/home/dev/qflex/<same-name>`:
+`DockerStarter.cmd()` ([commands/docker.py](../../../commands/docker.py)) mounts three things and nothing else:
 
 ```
-host cwd                          →  /home/dev/qflex/...
-  QEMU_EFI.fd                       /home/dev/qflex/QEMU_EFI.fd
-  templates/                        /home/dev/qflex/templates
-  typer_inputs/                     /home/dev/qflex/typer_inputs
-  commands/                         /home/dev/qflex/commands
-  flexus/                           /home/dev/qflex/flexus
-  fw-qemu/                          /home/dev/qflex/fw-qemu
-  timing-qemu/                      /home/dev/qflex/timing-qemu
-  qemu-pdes/                        /home/dev/qflex/qemu-pdes
-  WormCache/                        /home/dev/qflex/WormCache
-  conf/                             /home/dev/qflex/conf
-  partition.py, result.py, collect.py, compare.py, result_new.py, training_*.py, qflex (each individually mounted)
-  micro_scripts/, sample_scripts/, tests/ (when present)
-  with --dev: flexus/, fw-qemu/, timing-qemu/, qemu-pdes/, WormCache/, Makefile, requirements.txt (shadow the image's copies)
-
 host mounting_folder              →  same absolute path inside the container
                                      (NOT remapped — paths in YAML / CLI Just Work either way)
+with --debug: host cwd (the checkout) →  /home/dev/qflex   (live code; shadows the image's copy)
+each --mount HOST[:CONTAINER]     →  CONTAINER (default: same path as HOST); repeatable
 ```
+
+Without `--debug` the image's own copy of the code runs. The image keeps its build outputs (`fw-qemu-saved/`,
+`timing-qemu-saved/`, `kraken_out/`, `bxdb/target/`) under `/opt/qflex/`, so the checkout mount never hides
+them; `RUN_FILES` / `KRAKEN_FOLDERS` / `BXDB_CLI` in `commands/config.py` look in the checkout first and fall
+back to `/opt/qflex/`, which is how a `make fw-qemu-build` inside a `--debug` container takes effect.
 
 Plus these process-level flags (mostly for multi-node QEMU + gdb):
 
@@ -107,7 +99,7 @@ Three sequential `docker buildx build` invocations (see `DockerBuild.cmd` in [co
 
 ## Preconditions in the host cwd
 
-`DockerStarter.cmd()` `assert`s on the presence of `QEMU_EFI.fd`, `templates/`, `typer_inputs/`, `commands/`, `partition.py`, `result.py` in the cwd. Run `./dep` from the repo root — running it from anywhere else fails on these asserts before docker is invoked.
+With `--debug`, `DockerStarter.cmd()` asserts that the cwd is a qflex checkout (`./qflex` and `commands/` present) before docker is invoked; run `./dep` from the repo root.
 
 ## When to use which subcommand
 

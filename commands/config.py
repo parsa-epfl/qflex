@@ -28,33 +28,41 @@ MEMORY_CONTROLLER_POSITIONS = {
     48: "6,11,24,29,36,41",
     64: "8,15,24,31,32,39,48,55",
 }
-# Where `make kraken` puts the Flexus simulators (the Docker image keeps them in /home/dev/qflex/kraken_out).
-KRAKEN_FOLDERS = ["./kraken_out", "/home/dev/qflex/kraken_out"]
+# Where `make kraken` puts the Flexus simulators. The Docker image keeps its build outputs under /opt/qflex
+# (older images: /home/dev/qflex) so a checkout can be mounted over /home/dev/qflex without hiding them.
+KRAKEN_FOLDERS = ["./kraken_out", "/opt/qflex/kraken_out", "/home/dev/qflex/kraken_out"]
 KRAKEN_LIBS = ["libknottykraken.so", "libsemikraken.so", "libphantomkraken.so"]
 
 # Files copied into each experiment's run folder: name in run/ -> (candidate sources, recipe that builds them).
-# The Docker image keeps the QEMU builds in ./*-qemu-saved/ (the QEMU sources are not part of the image),
-# while a native build leaves them in the submodules; the first existing candidate is used.
+# A build in the checkout leaves them in ./*-qemu-saved/ (or the submodules' build/); the Docker image keeps
+# them under /opt/qflex. The first existing candidate is used, so a checkout build wins over the image's.
 RUN_FILES = {
-    "qemu-system-aarch64": (["./fw-qemu-saved/build/qemu-system-aarch64", "./fw-qemu/build/qemu-system-aarch64"], "make fw-qemu-build"),
-    "vanilla-qemu-system-aarch64": (["./timing-qemu-saved/build/qemu-system-aarch64", "./timing-qemu/build/qemu-system-aarch64"], "make timing-qemu-build MODE=release"),
-    "efi-virtio.rom": (["./fw-qemu-saved/pc-bios/efi-virtio.rom", "./fw-qemu/pc-bios/efi-virtio.rom"], "git submodule update --init fw-qemu"),
-    "efi-e1000.rom": (["./fw-qemu-saved/pc-bios/efi-e1000.rom", "./fw-qemu/pc-bios/efi-e1000.rom"], "git submodule update --init fw-qemu"),
-    "qemu-img": (["./fw-qemu-saved/build/qemu-img", "./fw-qemu/build/qemu-img"], "make fw-qemu-build"),
+    "qemu-system-aarch64": (["./fw-qemu-saved/build/qemu-system-aarch64", "./fw-qemu/build/qemu-system-aarch64", "/opt/qflex/fw-qemu-saved/build/qemu-system-aarch64"], "make fw-qemu-build"),
+    "vanilla-qemu-system-aarch64": (["./timing-qemu-saved/build/qemu-system-aarch64", "./timing-qemu/build/qemu-system-aarch64", "/opt/qflex/timing-qemu-saved/build/qemu-system-aarch64"], "make timing-qemu-build MODE=release"),
+    "efi-virtio.rom": (["./fw-qemu-saved/pc-bios/efi-virtio.rom", "./fw-qemu/pc-bios/efi-virtio.rom", "/opt/qflex/fw-qemu-saved/pc-bios/efi-virtio.rom"], "git submodule update --init fw-qemu"),
+    "efi-e1000.rom": (["./fw-qemu-saved/pc-bios/efi-e1000.rom", "./fw-qemu/pc-bios/efi-e1000.rom", "/opt/qflex/fw-qemu-saved/pc-bios/efi-e1000.rom"], "git submodule update --init fw-qemu"),
+    "qemu-img": (["./fw-qemu-saved/build/qemu-img", "./fw-qemu/build/qemu-img", "/opt/qflex/fw-qemu-saved/build/qemu-img"], "make fw-qemu-build"),
     "QEMU_EFI.fd": (["./QEMU_EFI.fd"], "git checkout QEMU_EFI.fd"),
     "debug.cfg": (["./debug.cfg"], "git checkout debug.cfg"),
 }
 # bxdb CLI (built by `make bxdb`): indexes the checkpoint database before the timing runs, purges it on partition-cleanup.
-BXDB_CLI = "./bxdb/target/release/bxdb"
+BXDB_CLI = (["./bxdb/target/release/bxdb", "/opt/qflex/bxdb/target/release/bxdb"], "make bxdb")
 
 
-def find_run_file(name: str) -> str:
-    """Returns the first existing source of RUN_FILES[name], or raises with the recipe that builds it."""
-    candidates, recipe = RUN_FILES[name]
+def _first_existing(name: str, candidates: list[str], recipe: str) -> str:
     for candidate in candidates:
         if os.path.exists(candidate):
             return candidate
     raise FileNotFoundError(f"Error: {name} not found (looked for {', '.join(candidates)}). Get it with `{recipe}`.")
+
+
+def find_run_file(name: str) -> str:
+    """Returns the first existing source of RUN_FILES[name], or raises with the recipe that builds it."""
+    return _first_existing(name, *RUN_FILES[name])
+
+
+def find_bxdb_cli() -> str:
+    return _first_existing("bxdb", *BXDB_CLI)
 
 # TODO double check all the parameters and their descriptions
 # TODO check all the variables to match with the variables in templates
@@ -457,8 +465,7 @@ class ExperimentContext(BaseModel):
 
         # Find the built files first, so a missing build fails before anything is copied.
         run_files = {name: find_run_file(name) for name in RUN_FILES}
-        if not os.path.exists(BXDB_CLI):
-            raise FileNotFoundError(f"Error: bxdb CLI not found at {BXDB_CLI}. Build it with `make bxdb`.")
+        bxdb_cli = find_bxdb_cli()
         kraken_folder = self.get_kraken_folder()
 
         root_sls = [
@@ -492,7 +499,7 @@ class ExperimentContext(BaseModel):
             print(f"copying {src} to {link_address}...")
             # TODO add checks for when cp fails
             os.system(f"cp -u {src} {link_address}")
-        os.system(f"cp -u {BXDB_CLI} {self.get_experiment_folder_address()}/bin/bxdb")
+        os.system(f"cp -u {bxdb_cli} {self.get_experiment_folder_address()}/bin/bxdb")
         # TODO turn WormCache address into a parameter
         # WormCache is the FW-only plugin (not used in the timing phase), so materialise it once
         # at node level — timing partition/idx leaves don't need it and must not re-copy it per idx.

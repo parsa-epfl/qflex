@@ -30,13 +30,13 @@ def build_docker(
 def start_docker(
     mounting_folder: Annotated[Optional[str], typer.Option(help="Folder to mount for files. If omitted, read from --config's resolved working_folder.")] = None,
     config: Annotated[Optional[str], typer.Option("--config", "-c", help="YAML experiment config; its resolved working_folder is mounted when --mounting-folder is not given.")] = None,
-    debug: Annotated[bool, typer.Option(help="Start the Docker container in debug mode.")] = False,
+    debug: Annotated[bool, typer.Option(help="Use the debug image and mount the current checkout over /home/dev/qflex (live code).")] = False,
     worm: Annotated[bool, typer.Option(help="Build the Docker image with WORM support. Experimental")] = False,
     start_directory: Annotated[str, typer.Option(help="Directory to start in inside the container.")] = None,
     background: Annotated[bool, typer.Option("--background", help="Run detached, named ('qflex-dev'), and kept alive with `tail -f /dev/null`. Subsequent `./dep exec` calls then talk to this container instead of starting a fresh one each time.")] = False,
     container_name: Annotated[str, typer.Option(help="Name of the detached container (only used with --background).")] = DEFAULT_CONTAINER_NAME,
     image_version: Annotated[Optional[str], typer.Option(help="Image version tag to start. Defaults to the repo VERSION.")] = None,
-    dev: Annotated[bool, typer.Option("--dev", help="Also mount the host's flexus/, fw-qemu/, timing-qemu/, qemu-pdes/, WormCache/, Makefile and requirements.txt over the image's copies, to rebuild them in place.")] = False,
+    mount: Annotated[Optional[list[str]], typer.Option("--mount", help="Extra bind mount HOST[:CONTAINER] (CONTAINER defaults to HOST). Repeatable.")] = None,
 ):
     """
     Start a Docker container with the QFlex environment.
@@ -64,7 +64,7 @@ def start_docker(
         background=background,
         container_name=container_name,
         image_version=image_version,
-        dev=dev,
+        extra_mounts=mount or [],
     )
     docker_executor.execute(to_stdio=True, run_in_background=False)
     # TODO bring in the build scripts here as well

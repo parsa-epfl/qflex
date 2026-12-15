@@ -49,8 +49,8 @@ the working folder mounted at the same path:
 ./dep start-docker --worm --mounting-folder <WORK_DIR>
 ```
 Inside the container the Makefile rebuilds single components (`make fw-qemu-build`, `make timing-qemu-build`,
-`make kraken MODE=release`, `make bxdb`); `./dep start-docker --dev` mounts your submodule sources over the
-image's copies for that. Without Docker, the same recipes run natively through `just` in a Nix shell:
+`make kraken MODE=release`, `make bxdb`); `./dep start-docker --debug` mounts your checkout over the image's
+copy for that, and `--mount <host>[:<container>]` adds further folders. Without Docker, the same recipes run natively through `just` in a Nix shell:
 ```sh
 nix develop -i --keep HOME --command just all
 ```

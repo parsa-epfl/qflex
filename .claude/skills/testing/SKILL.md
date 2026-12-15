@@ -207,7 +207,7 @@ No CLI flag overrides, no `--no-gdb`, no `--interaction-script <path>`, no `--ex
 
 If you want to set something that isn't a YAML knob today (a constructor flag on a phase class), add the field to `ExperimentContext` (and `create_experiment_context`) first so the YAML can drive it. `use_gdb` followed exactly this path: started as a `Boot/Load/InitWarm/FunctionalWarming` constructor flag + a `--gdb / --no-gdb` CLI flag, then got promoted to a context field so test YAMLs can set `use_gdb: false` and the python doesn't carry the flag.
 
-The container side already has `tests/` mounted at `/home/dev/qflex/tests/` (via [commands/docker.py](../../../commands/docker.py)'s `tests_mount`), so YAML paths like `interaction_script: /home/dev/qflex/tests/realrun/<x>.exp` resolve inside the container without further wiring.
+With `--debug` (the fixture default) the checkout is mounted at `/home/dev/qflex/`, so `tests/` is inside the container and YAML paths like `interaction_script: /home/dev/qflex/tests/realrun/<x>.exp` resolve inside the container without further wiring.
 
 ## Multi-node real-run tests: making sure both nodes always exit
 

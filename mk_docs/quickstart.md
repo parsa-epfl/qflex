@@ -120,7 +120,7 @@ sampling error of each measured group, and `train` fits the model of each measur
 
 ## 2) Create the shared args file
 
-Every command needs the same experiment options. Keep them in `./qflex.args`, **one argument per line**, and
+Every command needs the same experiment options. Keep them in `./qflex.args` (inside the mounted working folder, or start the container with `--debug` so the checkout is mounted), **one argument per line**, and
 pass them with `xargs`:
 
 ```text
