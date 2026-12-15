@@ -303,11 +303,11 @@ capture_to "ping_summary_after_loadvm.txt" \
     "ping $peer_ip -c 100 -W 2000 -i 0.01"
 set timeout $saved_timeout
 
-# --- 3. ls capture (workload-file persistence verification) ----------------
+# --- 5. ls capture (workload-file persistence verification) ----------------
 
 capture_to "ls_after_load.txt" "ls"
 
-# --- 4. Swap the boot-phase ping for an integrity-checked echo workload ----
+# --- 6. Swap the boot-phase ping for an integrity-checked echo workload ----
 # Each node listens on its own port AND sends to the peer; cmp catches any
 # byte-level corruption and appends to /tmp/corruption.log inside the guest.
 # After kicking the loops off, dump the live pids / rc / corruption-size
@@ -406,7 +406,7 @@ if {[catch {set f [open $my_wl_ready_flag w]; close $f} err]} {
     puts "WARN: could not write $my_wl_ready_flag: $err"
 }
 
-# --- 5. Settle 10 s with active drain, then capture last-100-ok count -----
+# --- 7. Settle 10 s with active drain, then capture last-100-ok count -----
 # Both nodes wait here. Use drain_for (NOT `send sleep + expect prompt`):
 # the sender prints to /dev/console at ~1000 lines/s, which fills the
 # chardev's outbound TCP buffer faster than a passive `expect` polls.
@@ -431,7 +431,7 @@ expect {
 # grep regex aren't taken as Tcl command substitution.
 capture_to "ok_in_last_10.txt" {tail -10 /tmp/sender.log | grep -c '\[ok\]$'}
 
-# --- 6. savevm `loaded-test` (master) / wait for completion (follower) -----
+# --- 8. savevm `loaded-test` (master) / wait for completion (follower) -----
 
 if {$node_number == 0} {
     catch {close -i $serial_sid}

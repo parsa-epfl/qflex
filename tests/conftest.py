@@ -323,8 +323,8 @@ def _real_run_disabled() -> bool:
 
 def _qcow2_has_snapshot(qcow2_path: str, snapshot_name: str) -> bool:
     """True iff `qemu-img snapshot -l <qcow2>` lists a snapshot tagged
-    `snapshot_name`. Used by the regular real-run tests to skip when the
-    boot-login snapshot hasn't been bootstrapped (init tests not yet run)."""
+    `snapshot_name`. Used by the real-run tests to fail with a bootstrap hint when
+    the boot-login snapshot is missing."""
     if not os.path.exists(qcow2_path):
         return False
     try:
@@ -360,7 +360,7 @@ def require_snapshot(qcow2_paths: list[str], snapshot_name: str,
 
 
 def require_boot_login_snapshot(qcow2_paths: list[str]) -> None:
-    """Convenience wrapper: skip if `boot-login` is missing, with the canonical
+    """Convenience wrapper: fail if `boot-login` is missing, with the canonical
     init-test bootstrap hint."""
     require_snapshot(
         qcow2_paths,
@@ -371,7 +371,7 @@ def require_boot_login_snapshot(qcow2_paths: list[str]) -> None:
 
 
 def require_boot_login_zstd(experiment_run_dirs: list[str]) -> None:
-    """Skip if `boot-login.zstd` is missing in any of the given experiment
+    """Fail if `boot-login.zstd` is missing in any of the given experiment
     `<run/>` dirs. fw-qemu's savevm writes the actual VM state to an
     external `<name>.zstd` next to the qemu cwd; the qcow2 internal entry is
     just a bookkeeping pointer and isn't sufficient on its own — `loadvm`
@@ -463,13 +463,11 @@ def dev_container():
         pytest.fail("docker daemon not reachable")
     if not _qflex_image_present():
         pytest.fail("ghcr.io/parsa-epfl/qflex image not present locally; "
-                    "run `./dep build-docker` or pull it first "
-                    "")
+                    "run `./dep build-docker` or pull it first")
 
     mounting = real_run_mounting()
     if not os.path.isdir(mounting):
-        pytest.fail(f"mounting folder does not exist: {mounting} "
-                    "")
+        pytest.fail(f"mounting folder does not exist: {mounting}")
 
     def _envflag(name: str, default: str) -> bool:
         return os.environ.get(name, default).lower() not in ("0", "false", "no", "")

@@ -253,14 +253,14 @@ run_and_wait "true" $BUDGET_PROMPT_S
 puts "ds: Cassandra startup complete. Settling 5s..."
 sleep 5
 
-# --- 6. Signal follower that the server is up -------------------------------
+# --- 7. Signal follower that the server is up -------------------------------
 
 if {[catch {set f [open $server_ready_flag "w"]; close $f} err]} {
     puts "ERROR: could not write $server_ready_flag: $err"; quit_qemu $monitor_port; exit 1
 }
 puts "master: wrote $server_ready_flag; waiting for follower's YCSB load to start ($client_running_flag)..."
 
-# --- 7. Wait for follower's load to be running ------------------------------
+# --- 8. Wait for follower's load to be running ------------------------------
 
 wait_for_file $client_running_flag $BUDGET_WORKLOAD_INIT_S
 puts "master: follower's load is running; proceeding to savevm loaded."
@@ -268,7 +268,7 @@ puts "master: follower's load is running; proceeding to savevm loaded."
 # Keep the serial spawn open; cassandra runs as the backgrounded docker job and
 # savevm goes over the separate monitor port.
 
-# --- 8. savevm loaded via the monitor ---------------------------------------
+# --- 9. savevm loaded via the monitor ---------------------------------------
 
 set monitor_sid [connect_telnet 127.0.0.1 $monitor_port $BUDGET_DEFAULT_S]
 set spawn_id $monitor_sid

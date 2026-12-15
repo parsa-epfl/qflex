@@ -7,7 +7,7 @@
 # Runs on:
 #   * single-node:        NODE_NUMBER == -1     no follower coordination
 #   * multi-node master:  NODE_NUMBER ==  0     waits for node1_at_login.flag,
-#                                               then savevm + writes savevm_done.flag.
+#                                               then savevm and waits for node1_savevm_done.flag.
 # Refuses to run on a non-master multi-node leaf — those use boot_login_wait.exp.
 #
 # DOES NOT log in. The point of `boot-login` is to capture the guest *at* the

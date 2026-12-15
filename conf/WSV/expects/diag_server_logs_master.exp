@@ -1,7 +1,7 @@
 #!/usr/bin/env expect
 # DIAGNOSTIC (master) — loadvm `loaded` (server+memcache+db+faban already
 # running in the snapshot), then dump the web_server container's logs to the
-# serial so we can see WHY getNotifications returns non-200. Does NOT savevm.
+# serial. Does NOT savevm.
 # Pair with diag_wait.exp on the follower. Wire via conf/WSV/wsv-multi-diag.yaml.
 
 set timeout 900

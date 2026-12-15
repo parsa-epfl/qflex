@@ -2,9 +2,9 @@
 # Path A driver for **non-master** nodes (node_number > 0) of the multi-node
 # savevm test.
 #
-# IMPORTANT: with multi-node PDES, `savevm` issues a DRAIN_START / DRAIN_END
-# coordination across all nodes — every node's CPU+memory state is persisted
-# as part of the distributed snapshot. ONLY the master sends `savevm`. Non-
+# IMPORTANT: with multi-node PDES, `savevm` is announced on the master's next
+# sync (`CTRL_CKP_REQUEST`) and every node's CPU+memory state is persisted at
+# that quantum round as part of the distributed snapshot. ONLY the master sends `savevm`. Non-
 # master nodes must STAY ALIVE during that drain (their QEMU keeps running)
 # until the master signals completion.
 #
@@ -164,7 +164,7 @@ expect {
     -re {[\$#] +}
 }
 
-# Two-stage ls capture (mirrors load_verify_ls.exp): first wait for the guest
+# Two-stage ls capture (mirrors loaded_test_verify_and_swap_workload.exp): first wait for the guest
 # to ECHO `ls\r` back so any leftover prompt redraw in the buffer is consumed,
 # then wait for the post-ls prompt. Buffer between the two matches is the
 # actual ls output (file listing).

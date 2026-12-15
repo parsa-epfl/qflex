@@ -66,7 +66,7 @@ def find_bxdb_cli() -> str:
 
 # TODO double check all the parameters and their descriptions
 # TODO check all the variables to match with the variables in templates
-# For anyone checking this with old scripts, all worklaod, and core information is combined into the cli, as it's part of the CLI paramers now
+# For anyone checking this with old scripts, all workload, and core information is combined into the cli, as it's part of the CLI parameters now
 
 def get_images_folder(working_folder: str) -> str:
     """Default images folder: disks created with create-base-image, and prebuilt workloads in prebuilt/<id>."""
@@ -181,7 +181,7 @@ class ExperimentContext(BaseModel):
     extra_qemu_args: str = Field(default="", description="Verbatim extra arguments appended to the qemu command line of every phase (e.g. '-d nochain,int' for an interrupt trace). Empty = unchanged cmdline.")
     pdes_nic_opts: str = Field(default="", description="Verbatim options appended to every PDES virtio-net-pci -device clause (e.g. ',ioeventfd=off,tx=timer,x-txtimer=0' to make TX handling virtual-time exact). Empty = unchanged.")
     image_address: str = Field(default="", description="Full address of the image to use. Set up during initialization based on other parameters.")
-    # TODO these two variables are a bit overkill, see if it can be simplified later
+    # TODO simplify these two variables
     copy_image_per_node: bool = Field(default=True, description="Whether to copy+rename the image to a per-node -node<N> file. The factory sets this False on a leaf that brought its own distinct image_name, so that image is used directly instead of being overwritten by the -node<N> copy.")
     parent_image_name: str = Field(default="", description="Parent (group) image_name, stamped onto an own-image leaf by the factory. Used as the source to copy into the leaf's own image_name when that per-node image file doesn't exist yet.")
     seed_image_address: str = Field(default="", description="Full address of the seed image to use. Set up during initialization based on other parameters.")
@@ -281,7 +281,7 @@ class ExperimentContext(BaseModel):
     def is_master_node(self) -> bool:
         return self.node_number == 0
 
-    def get_shm_names(self, recieve: bool) -> List[str]:
+    def get_shm_names(self, receive: bool) -> List[str]:
         shm_names = []
         # `experiment_group_name` (shared across leaves of the same group) namespaces shm so concurrent projects don't collide on /dev/shm/pdes_*.
         prefix = f"{self.experiment_group_name}_" if self.experiment_group_name else ""
@@ -289,7 +289,7 @@ class ExperimentContext(BaseModel):
         idx_str = f"idx_{self.idx}_" if self.idx >= 0 else ""
         for i, nic in enumerate(self.nics):
             me, peer = f"{self.node_number}n{i}", f"{nic.peer_node}n{nic.peer_nic}"
-            if recieve:
+            if receive:
                 shm_names.append(f"{prefix}pdes_{peer}_to_{me}"+partition_str+idx_str)
             else:
                 shm_names.append(f"{prefix}pdes_{me}_to_{peer}"+partition_str+idx_str)
@@ -534,8 +534,8 @@ class ExperimentContext(BaseModel):
         
     def shm_clean_up(self):
 
-        shm_recvs = self.get_shm_names(recieve=True)
-        shm_sends = self.get_shm_names(recieve=False)
+        shm_recvs = self.get_shm_names(receive=True)
+        shm_sends = self.get_shm_names(receive=False)
         all_shm_names = shm_recvs + shm_sends
 
         for shm_name in all_shm_names:
@@ -575,14 +575,13 @@ class ExperimentContext(BaseModel):
         self.group_sentinel_clean_up_master()
         if self.is_multi_node():
 
-            shm_recvs = self.get_shm_names(recieve=True)
-            shm_sends = self.get_shm_names(recieve=False)
+            shm_recvs = self.get_shm_names(receive=True)
+            shm_sends = self.get_shm_names(receive=False)
             for i in range(self.get_neighbor_count()):
                 shm_recv = shm_recvs[i]
                 shm_send = shm_sends[i]
                 net_dev = self.pdes_net_devs[i]
                 # Make sure no file exists for this shm name
-                # IMPORTANT TODO: this will rely on master being started first, need to automate nodes starting to prevent other things from happening
                 if (self.is_master_node()):
                     print(f"Cleaning up shared memory files for neighbor {self.neighbor_node_list[i]}: {shm_recv} and {shm_send}")
                     os.system(f"rm -f /dev/shm/{shm_recv}")
@@ -768,8 +767,8 @@ def create_experiment_context(
 
     # TODO add how to create experiment name
 
-    neighbers_length = min([len(neighbor_node_list), len(latencies_ns_list), len(syncs_list)])
-    if not is_group and (neighbers_length > 0 or node_number != -1):
+    neighbors_length = min([len(neighbor_node_list), len(latencies_ns_list), len(syncs_list)])
+    if not is_group and (neighbors_length > 0 or node_number != -1):
 
         for value in set(syncs_list):
             assert value in ['true', 'false'], "syncs values must be either 'true' or 'false'"
@@ -780,7 +779,7 @@ def create_experiment_context(
         for i, n in enumerate(nics):
             if n.peer_node == node_number:   # self-link: the peer NIC must point back at this one
                 assert nics[n.peer_nic].peer_node == node_number and nics[n.peer_nic].peer_nic == i, f"self-link NIC {i} -> NIC {n.peer_nic} is not mutual"
-        assert neighbers_length > 0, "neighbor_node_list, latencies_ns_list, and syncs_list must have at least one entry when node_number is set."
+        assert neighbors_length > 0, "neighbor_node_list, latencies_ns_list, and syncs_list must have at least one entry when node_number is set."
         for net_devs in set(pdes_net_devs):
             assert net_devs in ['e1000', 'virtio-net-pci'], "pdes_net_devs values must be either 'e1000' or 'virtio-net-pci'"
     

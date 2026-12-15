@@ -65,7 +65,7 @@ Ask which image variant to use (`--worm`, `--debug`) — it must match the image
 
 # Path A interaction script (auto-flips telnet) — see the boot-load-interactive skill
 ./dep exec --command "./qflex boot -c tests/realrun/multi.yaml \\
-                       --interaction-script ./sample_scripts/login_and_ls.exp"
+                       --interaction-script ./tests/realrun/login_and_ls.exp"
 
 # Run the pytest suite inside the container (same image, same Python env qflex uses)
 ./dep exec --command "make test"

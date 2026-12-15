@@ -1,9 +1,9 @@
 #!/usr/bin/env expect
 # Path A driver for the **master** (node 0) of the multi-node savevm test.
 #
-# IMPORTANT: with multi-node PDES, `savevm` issues a DRAIN_START / DRAIN_END
-# coordination across all nodes — every node's CPU+memory state is persisted
-# as part of the distributed snapshot. ONLY the master sends `savevm`. Other
+# IMPORTANT: with multi-node PDES, `savevm` is announced on the master's next
+# sync (`CTRL_CKP_REQUEST`) and every node's CPU+memory state is persisted at
+# that quantum round as part of the distributed snapshot. ONLY the master sends `savevm`. Other
 # nodes use boot_create_and_wait.exp, which stays alive until the master is
 # done so the drain completes cleanly.
 #

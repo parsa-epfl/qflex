@@ -327,7 +327,7 @@ puts "follower: warm done; settling 5s before load..."
 sleep 5
 set timeout $BUDGET_PROMPT_S
 send "\r"; expect { timeout { } -re {# +} }
-# TODO transfer to the load script instead of hardcoding hammar here (1-core bug in that script).
+# TODO move the hammar invocation into the load script once its 1-core bug is fixed
 send "taskset -c 0 ./hammar/target/release/hammar ./videos/logs 4 8 false\r"
 set timeout $BUDGET_WORKLOAD_INIT_S
 set tasks_created 0

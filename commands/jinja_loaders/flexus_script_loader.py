@@ -21,7 +21,7 @@ class FlexusScriptLoader(ParameterLoader):
         return result
 
     def get_context(self):
-        # TODO to move this to qemu args class, as without it we will have code divergance as seen with QEMU_IMAGE_NAME 
+        # TODO to move this to qemu args class, as without it we will have code divergence as seen with QEMU_IMAGE_NAME 
         return {
             # TODO add some check to make sure this core_count is not the doubled version as that is being sent in as a separate parameter
             "CORE_COUNT": self.experiment_context.simulation_context.core_count,

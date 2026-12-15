@@ -13,7 +13,8 @@ def test_run_idx_at_specific_partition_idx(multi_context_for_phase):
     """Per-(partition, idx) coordination at the leaf RunIdxCommand level.
     We pin partition_number and idx on each sub-experiment's clone so the sentinel
     namespace is exact: RunIdxCommand_partN_idxM_nodeX. warming_ratio /
-    measurement_ratio come from the run_idx phase overlay in dc-multi.yaml."""
+    measurement_ratio come from the run_idx phase overlay in
+    multi.yaml."""
     from commands.run_idx import RunIdxCommand
     from commands.config import clone_experiment_context
 

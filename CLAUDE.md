@@ -54,7 +54,7 @@ The repo glues together vendored projects (all git submodules; run `git submodul
 - [flexus/](flexus/) — the timing model itself (Conan + CMake; `make kraken` builds the `knottykraken` / `semikraken` simulators into `kraken_out/`). Connects to the timing QEMU through the middleware shim. See [flexus/CLAUDE.md](flexus/CLAUDE.md) for its internals (FLEXUS_API/QEMU_API surface, QMP commands, wiring files).
 - [bxdb/](bxdb/) — the checkpoint store behind the `*.bxdb` / `*.bxdb-meta` snapshot files that FW writes and the timing phase loads.
 
-The per-flag Typer CLI and the YAML+DI config path (see [Architecture](#architecture) below) share `create_experiment_context` as their single source of truth — adding a field there exposes it on both the CLI and the YAML schema. The old-style `*.args` folders at the repo root (`multi-node-experiments/`, `multi-node-dc/`, …) predate the YAML config and are not used by the pipeline; any flag not present in `create_experiment_context`'s signature in [commands/config.py](commands/config.py) is stale.
+The per-flag Typer CLI and the YAML+DI config path (see [Architecture](#architecture) below) share `create_experiment_context` as their single source of truth — adding a field there exposes it on both the CLI and the YAML schema. Any flag not present in `create_experiment_context`'s signature in [commands/config.py](commands/config.py) is stale.
 
 ## Statistical sampling terminology
 
@@ -165,7 +165,7 @@ Every pipeline command builds the same `ExperimentContext` and accepts the same 
 
 ### Configuration: factory function as the single source of truth
 
-The `ExperimentContext` Pydantic model in [commands/config.py:103](commands/config.py#L103) is the single object every command consumes. The factory `create_experiment_context` ([commands/config.py:467](commands/config.py#L467)) is the **single source of truth** for how to build one — its parameter list, defaults, and `Annotated[T, Field(description="...")]` metadata drive both the CLI flag set, the YAML schema, and the docs site simultaneously. Add a field to the factory and it shows up everywhere automatically.
+The `ExperimentContext` Pydantic model in [commands/config.py](commands/config.py) is the single object every command consumes. The factory `create_experiment_context` ([commands/config.py](commands/config.py)) is the **single source of truth** for how to build one — its parameter list, defaults, and `Annotated[T, Field(description="...")]` metadata drive both the CLI flag set, the YAML schema, and the docs site simultaneously. Add a field to the factory and it shows up everywhere automatically.
 
 Two paths exist for actually invoking the factory: a per-field CLI, and a YAML/DI graph. Both go through `data_class_wrap` ([typer_inputs/config_wrapper.py](typer_inputs/config_wrapper.py)), which inspects the runtime flags and env vars to decide which path applies (and lets them mix — see [precedence](#where-each-fields-value-comes-from-precedence) below):
 
@@ -272,7 +272,7 @@ Resolution precedence for *which* YAML to load: explicit `-c <path>` > `$QFLEX_C
 
 The config file is a single OmegaConf document. Two top-level keys are recognized:
 
-- `extends: <sibling-name-without-.yaml>` — optional. Loaded first, current doc merged on top. Recursive. Sibling lookup only (parent must live in the same directory).
+- `extends: <sibling-name-without-.yaml>` — optional. Loaded first, current doc merged on top. Recursive. The name is resolved relative to the YAML's directory (`extends: ../WS_base` works).
 - `components:` — required for anything to bind. A map of `<component-name>: { _target_: ..., ...params }` entries. The component-name is a free-form key used for diagnostics and `_deps_` references; the actual injection key is derived from the component's *return type* plus its `_name_`.
 
 Reserved keys inside a component (everything else is passed as a constructor kwarg):

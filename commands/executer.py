@@ -109,7 +109,7 @@ class Executor(abc.ABC):
         if exp is None or not exp.neighbor_node_list:
             return
         # Filter pgrep PIDs by /proc/<pid>/comm containing "qemu-system" — pkill -f alone would also SIGKILL the gdb wrapper AND the bash leaf (both carry the qemu argv in their own argv).
-        peer_outbound_shms = exp.get_shm_names(recieve=True)
+        peer_outbound_shms = exp.get_shm_names(receive=True)
         for neighbor, shm in zip(exp.neighbor_node_list, peer_outbound_shms):
             pg = subprocess.run(
                 ["pgrep", "-f", f"shm-send=/{shm}"],
@@ -308,7 +308,7 @@ class Executor(abc.ABC):
         args = self.cmd()
         if isinstance(args, str):
             args = [args]
-        # TODO see if we need to support other type of concatting args
+        # TODO see if we need to support other type of concatenating args
         inner = " && ".join(a.strip() for a in args)
         if not (log_path and err_path):
             return inner

@@ -16,7 +16,7 @@ Every pipeline command class in [commands/](../../../commands/) takes an `Experi
 - Multi-node fields: `node_number`, `nics: list[NicLink]` ([commands/nic.py](../../../commands/nic.py); the legacy lists `neighbor_node_list`/`latencies_ns_list`/`syncs_list`/`pdes_net_devs` are mirrored from it), `partition_number`, `idx`.
 - Filesystem fields: `image_folder`, `image_name`, `working_folder`, `loadvm_name`, `experiment_name`, `seed_image_name`.
 
-The factory `create_experiment_context` ([commands/config.py:467](../../../commands/config.py#L467)) is the **single source of truth** for both CLI and YAML — see the qflex-cli and qflex-dependency-injection skills.
+The factory `create_experiment_context` ([commands/config.py](../../../commands/config.py)) is the **single source of truth** for both CLI and YAML — see the qflex-cli and qflex-dependency-injection skills.
 
 ### Helpful methods on `ExperimentContext`
 
@@ -50,7 +50,7 @@ SimpleCMDExecutor              # wraps a literal string
 SequentialGroupExecutor        # heterogeneous children sequentially; lazy via _build_children()
 ```
 
-Every concrete command class (`Boot`, `Load`, `InitWarm`, `FunctionalWarming`, `PartitionCommand`, `RunPartitionCommand`, `RunIdxCommand`, `RunSinglePartitionCommand`, `RunResultCommand`, `Multi`, …) subclasses `Executor` (or `SequentialGroupExecutor` for `RunSinglePartitionCommand`), takes `experiment_context` (and any extras) in `__init__`, returns the bash string from `cmd()` reading `self.experiment_context` afresh, and is invoked via `executor.execute(to_stdio=True, run_in_background=False)`.
+Every concrete command class (`Boot`, `Load`, `InitWarm`, `FunctionalWarming`, `PartitionCommand`, `RunPartitionCommand`, `RunIdxCommand`, `RunSinglePartitionCommand`, `RunResultCommand`, …) subclasses `Executor` (or `SequentialGroupExecutor` for `RunSinglePartitionCommand`), takes `experiment_context` (and any extras) in `__init__`, returns the bash string from `cmd()` reading `self.experiment_context` afresh, and is invoked via `executor.execute(to_stdio=True, run_in_background=False)`.
 
 `ParallelExecutor` no longer exists — per-children parallelism is now expressed via `sub_experiments` + `_execute_group` (mp.Process). `RunPartitionCommand` does this dynamically by populating sub_experiments at execute time. See the `executor` skill.
 
@@ -62,7 +62,7 @@ Every concrete command class (`Boot`, `Load`, `InitWarm`, `FunctionalWarming`, `
 - **Multi-experiment failure** — `_execute_group` joins all sub-processes, then raises `RuntimeError("<Cls>: sub-experiments failed: node_X(exit=…), …")`. Children get `SIGTERM` on parent exit.
 - **Sequential failure** — `SequentialGroupExecutor` reads each child's stdout/stderr file (via `get_log_file_address()` / `get_err_file_address()`) on failure and includes them in the raised `RuntimeError` message. Subclasses that go through this path should override those getters.
 
-## Per-experiment filesystem layout ([commands/config.py:245](../../../commands/config.py#L245))
+## Per-experiment filesystem layout ([commands/config.py](../../../commands/config.py))
 
 `set_up_folders()` creates:
 
@@ -84,7 +84,7 @@ Every concrete command class (`Boot`, `Load`, `InitWarm`, `FunctionalWarming`, `
 
 The experiment folder is `<working_folder>/experiments/<experiment_name>`; repeated runs reuse it.
 
-The kraken libs path is **hardcoded** to `/home/dev/qflex/kraken_out/lib{knotty,semi}kraken.so` ([commands/config.py:323](../../../commands/config.py#L323)) — matches the in-container layout, will fail on a host build.
+The Flexus simulators are looked up in `./kraken_out`, then the image's `/opt/qflex/kraken_out` (`KRAKEN_FOLDERS` in [commands/config.py](../../../commands/config.py)).
 
 ## Code generation: Jinja templates
 
@@ -119,7 +119,7 @@ Other files in the folder: [config.py](../../../commands/config.py) (the central
 
 A node has `node_number >= 0` (`0` = master); single-node uses `-1`.
 
-- The four parallel lists (`neighbor_node_list`, `latencies_ns_list`, `syncs_list`, `pdes_net_devs`) **must all be the same length**, and `node_number` must be set when any are non-empty (asserted in [`create_experiment_context`](../../../commands/config.py#L467)).
+- The four parallel lists (`neighbor_node_list`, `latencies_ns_list`, `syncs_list`, `pdes_net_devs`) **must all be the same length**, and `node_number` must be set when any are non-empty (asserted in [`create_experiment_context`](../../../commands/config.py)).
 - `pdes_net_devs` values must be `'e1000'` or `'virtio-net-pci'`.
 - `syncs_list` values are `'true'`/`'false'` **strings, not bools**.
 - Inter-node traffic flows over POSIX shared memory (`/dev/shm/pdes_<from>_to_<to>...`), wired in by `ExperimentContext.setup_nic_args()`. **Master node clears stale shm files before launch**; non-master nodes do not. After a crashed run, kill the experiment's leftover qemu processes by PID before retrying.
@@ -157,7 +157,7 @@ def my_phase(
     MyPhase(experiment_context=experiment_context, foo=foo).execute(to_stdio=True, run_in_background=False)
 ```
 
-If the new phase orchestrates multiple sub-steps, use `SequentialGroupExecutor` or `ParallelExecutor` rather than chaining ` && ` inside `cmd()` — you get failure isolation and stdout/stderr capture for free.
+If the new phase orchestrates multiple sub-steps, use `SequentialGroupExecutor` (or `sub_experiments` dispatch) rather than chaining ` && ` inside `cmd()` — you get failure isolation and stdout/stderr capture for free.
 
 ## Common pitfalls
 

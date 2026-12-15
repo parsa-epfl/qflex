@@ -170,5 +170,5 @@ For **list-typed** fields (`List[int]`, `List[str]`, `Optional[List[float]]`, �
 
 - [qflex](../../../qflex) — the Typer app; one `@app.command()` per pipeline phase, plus the `get-experiment-folder` read-only helper.
 - [typer_inputs/config_wrapper.py](../../../typer_inputs/config_wrapper.py) — `data_class_wrap`, `_typer_param_for`, `_cli_type_and_converter`, `_config_param`. The load-bearing piece.
-- [commands/config.py:467](../../../commands/config.py#L467) — `create_experiment_context`, the factory whose signature drives the entire CLI flag set.
+- [commands/config.py](../../../commands/config.py) — `create_experiment_context`, the factory whose signature drives the entire CLI flag set.
 - [docs_shim/qflex.py](../../../docs_shim/qflex.py) — the `mkdocs-click` adapter.

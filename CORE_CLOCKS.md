@@ -35,7 +35,7 @@ For WormCache's near-zero role in all of this see §6.
 
 ## 1. Mode selection on the CLI
 
-[`commands/qemu.py:158-170`](commands/qemu.py) `quantum_args()`:
+[`commands/qemu.py`](commands/qemu.py) `quantum_args()`:
 
 ```python
 if self.simulation_context.is_parallel:
@@ -65,7 +65,7 @@ The timing fork in [`timing-qemu/`](timing-qemu/) overrides `quantum_args()` to 
 dynamic_barrier_polling_t quantum_barrier;
 ```
 
-`quantum_initialize_barrier()` (line 488) calls `dynamic_barrier_polling_init(&quantum_barrier, 0)` — threshold starts at zero. Each vCPU thread joins via `dynamic_barrier_polling_increase_by_1` at line 242 on start and `decrease_by_1` at line 450 on exit. Dynamic on purpose — vCPU hot-plug / unplug adjusts the threshold instead of needing a reinit.
+`quantum_initialize_barrier()` calls `dynamic_barrier_polling_init(&quantum_barrier, 0)` — threshold starts at zero. Each vCPU thread joins via `dynamic_barrier_polling_increase_by_1` on start and `decrease_by_1` on exit. Dynamic on purpose — vCPU hot-plug / unplug adjusts the threshold instead of needing a reinit.
 
 ### 2.2 Barrier struct (the wait protocol)
 
@@ -105,7 +105,7 @@ The thread then waits and replenishes (line 296):
 cpu->quantum_budget += (quantum_size * cpu->ip100ns) / 100;
 cpu->quantum_generation += 1;
 …
-cpu_virtual_time[cpu->cpu_index].vts += quantum_size;   // line 432, post-idle path
+cpu_virtual_time[cpu->cpu_index].vts += quantum_size;   // post-idle path
 ```
 
 So per-core virtual time `cpu_virtual_time[].vts` advances by exactly `quantum_size` on each barrier crossing, in lockstep with `timers_state.quantum_set_time`.
@@ -146,7 +146,7 @@ So the three really are different: A is the normal flow, B is atomic-op pre-flig
 - **Per-core `cpu_virtual_time[].vts` still maintained** for plugin/PDES bookkeeping, but advances *proportionally* to instructions actually executed:
 
   ```c
-  cpu_virtual_time[cpu->cpu_index].vts += cpu->quantum_required * 10000 / cpu->ip100ns;   // line 348
+  cpu_virtual_time[cpu->cpu_index].vts += cpu->quantum_required * 10000 / cpu->ip100ns;
   ```
 
   This is not the canonical clock in this mode — upstream icount is. The per-core `vts` exists so plugins see consistent per-core time across both modes.
@@ -223,7 +223,7 @@ Worked example: `quantum_size=1_000_000` ns, core 0 with `ip100ns=150` (1.5 IPC 
 
 Verified by grepping the entire [WormCache/](WormCache/) tree:
 
-- Zero hits for `barrier`, `dynamic_barrier`, `pdes`, `wwt`, `sync_count`, or any inter-vCPU synchronization primitive.
+- Zero hits for `barrier`, `dynamic_barrier`, `wwt`, `sync_count`, or any inter-vCPU synchronization primitive; the only PDES touch point is `qemu_plugin_pdes_fw_complete()` in `src/mode/warm.rs` (the final-snapshot exit handshake).
 - Only `quantum` reference is `quantum_checking_callback` in [`WormCache/src/components/cache_hierarchy/parallel_hierarchy/pure_fill.rs`](WormCache/src/components/cache_hierarchy/parallel_hierarchy/pure_fill.rs) — *registered* with QEMU via `qemu_plugin_register_periodic_check_cb`. **QEMU invokes it from the barrier leader (parallel) or RR loop (non-parallel)**; the plugin does not poll or enforce anything.
 - Per-vCPU `vcpu_tb_trans` callbacks instrument TBs (update cache/TLB/BP state) and return immediately. No locking that would gate other vCPUs.
 - `savevm_cb` only serialises state; it does not pause cores. Pause / drain is QEMU's + PDES's responsibility.

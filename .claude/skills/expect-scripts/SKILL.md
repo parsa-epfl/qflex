@@ -107,7 +107,7 @@ send "ip addr show eth0\r";                                   expect {-re {# +}}
 send "su qflex\r";                                            expect {-re {\$ +}}
 ```
 
-The MAC mirrors qflex's per-node default — `commands/config.py:373` derives
+The MAC mirrors qflex's per-node default — `commands/config.py` derives
 `mac=52:54:00:aa:bb:<node*10+i>` per (node, neighbour-index). For node 0
 neighbour 0 that's `52:54:00:aa:bb:00`; for node 1 neighbour 0 it's
 `52:54:00:aa:bb:0a`. The IPs `192.168.100.1` / `.2` are the convention used
@@ -177,7 +177,7 @@ Two different package managers, two different network prerequisites:
   installing at load time is slow under PDES and may have no egress on that leaf.
 - **Don't assume a tool exists across nodes.** The per-node boot scripts differ,
   so a package `apk add`-ed on the follower is NOT on the master. Concrete case:
-  the MS boot *follower* installs `iproute2`, the *master* doesn't — so `ss` is
+  neither MS boot script installs `iproute2` — so `ss` is
   absent on node 0, and a load-time `ss` probe there silently fails. Prefer a
   busybox built-in / procfs / a tool-free handshake (a `nc_ready` flag + a
   host-clock `sleep`) over probing with a tool one node lacks.
@@ -214,7 +214,7 @@ Pick by what the call is waiting for, not by what feels generous:
 | **Fresh-boot** wait for `[Ll]ogin: ` (no `loadvm`) | `$BUDGET_BOOT_LOGIN_S` | UEFI + GRUB + kernel boot under multi-node PDES (`quantum size=10000` + WWT sync) runs orders of magnitude slower than wall-clock. 60 s is not enough; observed ~30 s wall-clock to get GRUB countdown from `2s` → `0s`, then much more for the kernel to reach the getty banner. Same class as `BUDGET_CHECKPOINTING_S`. |
 | Post-login waits: password, shell prompt, monitor `(qemu) ` not after a checkpoint | `$BUDGET_PROMPT_S` | Once the kernel is up, guest interaction is fast. Keep a tight cap so a wedged shell fails fast. |
 | `expect` block waiting for `(qemu) ` after `savevm` / `loadvm` / `delvm` | `$BUDGET_CHECKPOINTING_S` | Distributed savevm drains across all nodes and serialises CPU+memory state — minutes, not seconds. |
-| Polling the follower's own `Boot.log` for the savevm completion line (`savevm <name>: complete`) | `$BUDGET_CHECKPOINTING_S` | Per-node savevm finalisation; same class as the master's `(qemu) ` wait. |
+| Polling the follower's own `Boot.log` for the `savevm <name>: complete` line | `$BUDGET_CHECKPOINTING_S` | Per-node savevm finalisation; same class as the master's `(qemu) ` wait. |
 | Login prompts on a `loadvm`-resumed run | `$BUDGET_DEFAULT_S` | The snapshot already captured the guest at the prompt — there's no kernel to boot. |
 
 The canonical `connect_telnet` proc taking the budget as an argument:
@@ -422,18 +422,18 @@ Multi-node tests pair an expect-driven leaf on each node. If one node finishes (
 
 Don't try to add cross-node coordination at the script level (e.g. "wait for sibling capture sentinel before quitting"). The peer-kill pattern is already in place; layering more sentinels on top tends to introduce the very deadlocks you're trying to avoid.
 
-## Multi-node `savevm` is master-only — and the deterministic completion signal is the savevm completion line (`savevm <name>: complete`)
+## Multi-node `savevm` is master-only — and the deterministic completion signal is the `savevm <name>: complete` line
 
 PDES `savevm` is announced on the master's next SYNC (`CTRL_CKP_REQUEST`) and every node saves at that quantum round — it's a distributed snapshot. The drain side-effect is that **every** node serialises its own CPU+memory into its own per-node qcow2; only the master issues the monitor command, but every node writes a snapshot. So:
 
 - **Wire two different scripts in the YAML.** Master leaf gets a script that issues `savevm`. Follower leaves get a script that does NOT issue `savevm`. If both issue it, the drain is double-driven → corrupt snapshot. The [tests/realrun/dc-multi-init.yaml](../../../tests/realrun/dc-multi-init.yaml) fixture (boot_login_savevm.exp / boot_login_wait.exp) is the reference for per-leaf `interaction_script` wiring.
 - **Don't branch a single script on `NODE_NUMBER` if you can avoid it** — keep two files. Each script can refuse to run on the wrong node with an early `if {$node_number > 0} { exit 1 }` (or the master's mirror).
 
-The deterministic "per-node savevm finished" signal is the literal string the savevm completion line (`savevm <name>: complete`) in the bash-redirected `Boot.log` — that's the last `printf` inside QEMU's `save_snapshot()` (`migration/savevm.c`). Use it for sync, **not** sentinel files written from the script (those don't tell you whether the per-node save itself returned) and **not** `expect eof` on the serial spawn (eof reactively waits for `_kill_peer_qemus` to SIGKILL the peer, which is timing-dependent and can land *before* the per-node save has finalised).
+The deterministic "per-node savevm finished" signal is the literal string the `savevm <name>: complete` line in the bash-redirected `Boot.log` — that's the last `printf` inside QEMU's `save_snapshot()` (`migration/savevm.c`). Use it for sync, **not** sentinel files written from the script (those don't tell you whether the per-node save itself returned) and **not** `expect eof` on the serial spawn (eof reactively waits for `_kill_peer_qemus` to SIGKILL the peer, which is timing-dependent and can land *before* the per-node save has finalised).
 
 ### Master script
 
-The master's `(qemu) ` prompt comes back from `savevm` *after* `save_snapshot()` returns, which is *after* `log 7` has been printed. So master gets log 7 implicitly — no explicit poll needed. After the prompt:
+The master's `(qemu) ` prompt comes back from `savevm` *after* `save_snapshot()` returns, which is *after* the completion line has been printed. So master sees it implicitly — no explicit poll needed. After the prompt:
 
 ```tcl
 send "savevm booted\r"
@@ -449,7 +449,7 @@ The 5 s settle is NOT a polled handshake — it's a buffer between master's drai
 
 ### Follower script
 
-The follower must wait for *its own* the savevm completion line (`savevm <name>: complete`) in *its own* Boot.log — that's the bash-redirected stdout the executor sets up at `$exp_folder/Boot.log`. The canonical proc:
+The follower must wait for *its own* the `savevm <name>: complete` line in *its own* Boot.log — that's the bash-redirected stdout the executor sets up at `$exp_folder/Boot.log`. The canonical proc:
 
 ```tcl
 proc wait_for_substring {path needle budget_seconds} {
@@ -473,7 +473,7 @@ When `wait_for_substring` returns, the follower's per-node save is genuinely don
 
 ### Symmetric peer-kill is the safety net, not the primary sync
 
-`_kill_peer_qemus` (in [commands/executer.py](../../../commands/executer.py)) catches the case where one leaf hangs — within ~5 s of one bash exiting, the peer's QEMU is SIGKILL'd. **Don't rely on that for snapshot correctness.** It fires whether or not your per-node save finished. Use the savevm completion line (`savevm <name>: complete`) polling on the follower so each leaf exits cleanly on its own terms; let peer-kill remain the unused safety net.
+`_kill_peer_qemus` (in [commands/executer.py](../../../commands/executer.py)) catches the case where one leaf hangs — within ~5 s of one bash exiting, the peer's QEMU is SIGKILL'd. **Don't rely on that for snapshot correctness.** It fires whether or not your per-node save finished. Use the `savevm <name>: complete` line polling on the follower so each leaf exits cleanly on its own terms; let peer-kill remain the unused safety net.
 
 ### Settle pauses between guest interactions: Tcl `sleep N`, NOT `send "sleep N\r"`
 
@@ -736,7 +736,7 @@ prefixes the group name onto every `/dev/shm/pdes_*` ring it creates.
 ## Warmup vs load: gate on a warmup-DONE marker, and give each phase its own output file
 
 The client workload runs a **warmup/prep** phase (populates state) then the measured **load/run**
-phase. Two rules — both learned from a DS regression (commit `ed1c333` "V1 of expect rework")
+phase. Two rules — both learned from a DS regression
 that deleted the warmup gate and merged the two phases into one log, so `savevm` fired ~10 s into
 warmup and the run phase never happened:
 

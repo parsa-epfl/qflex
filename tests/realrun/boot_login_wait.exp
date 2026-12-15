@@ -1,7 +1,8 @@
 #!/usr/bin/env expect
 # Init driver for multi-node followers (node_number > 0). Waits for the guest
 # to reach the login prompt, touches its `node<N>_at_login.flag` so the master
-# knows it's safe to savevm, then waits for the master's `savevm_done.flag`
+# knows it's safe to savevm, then polls its own Boot.log for the savevm completion
+# line, touches `node<N>_savevm_done.flag`
 # before quitting. The master's savevm walks the PDES drain and persists every
 # node's CPU+memory into its own per-node qcow2, so this script does NOT issue
 # its own savevm — see MULTI_NODE.md "savevm is master-only".

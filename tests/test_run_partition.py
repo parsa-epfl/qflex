@@ -77,7 +77,7 @@ def test_run_partition_full_tree_two_nodes(multi_context_for_phase):
     is gone). Verify that for every (node, partition, idx) tuple, the master
     appears before the follower in dispatch order. warming_ratio /
     measurement_ratio come from the run_partition phase overlay in
-    dc-multi.yaml."""
+    multi.yaml."""
     from commands.run_partition import RunPartitionCommand
 
     multi_context = multi_context_for_phase("run_partition")

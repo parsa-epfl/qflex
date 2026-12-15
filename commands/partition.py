@@ -60,7 +60,7 @@ class PartitionCommand(Executor):
 
         # TODO add run_flexus.sh to scripts folder
         # TODO get rid of partition at some point and move run_flexus.sh in our python commands
-        # TODO seperate creating partitions and running partitions
+        # TODO separate creating partitions and running partitions
         if os.path.exists(f"{self.experiment_folder}/run/partition_0"):
             print("============== PARTITION ALREADY EXISTS ==============")
             print("Error: Partitions already exist. Please remove all existing partitions before creating new ones (and rerun fw).")

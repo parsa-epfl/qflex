@@ -65,7 +65,7 @@ def test_script_invokes_expected_qflex_command(script, expected_substrings):
         "nics": [{"peer_node": 1, "peer_nic": 0, "dev": "virtio-net-pci", "latency_ns": 100000, "sync": True}],
     }),
 ])
-def test_dc_multi_yaml_phase_overlays(cmd_name, component, expected_fields):
+def test_multi_yaml_phase_overlays(cmd_name, component, expected_fields):
     """tests/realrun/multi.yaml is the full-fidelity YAML the convenience scripts
     pass through. Per-phase invariants must land on the resolved leaf for the
     right cmd_name — verify via the same loader the production code uses."""

@@ -21,7 +21,7 @@ under PDES. Enable with `QFLEX_INIT_TEST=1`. Re-run after the qcow2 is
 reset, the QEMU binaries are rebuilt, or the multi-node topology changes.
 
 Once these have run successfully, the regular real-run tests
-(tests/test_real_runs.py, tests/test_real_runs_savevm.py) skip the Alpine
+(tests/test_dev_container_smoke.py, tests/test_chained_pipeline.py) skip the Alpine
 boot via `loadvm_name: boot-login` in their YAMLs and run in seconds-to-
 tens-of-seconds rather than minutes.
 """
@@ -37,9 +37,8 @@ from .conftest import (
 )
 
 
-# Shared with the regular real-run tests (dc-alpine-login.yaml,
-# dc-multi-savevm-create.yaml, dc-multi-savevm-verify.yaml). QFlex's
-# parallel-qemu savevm writes an external `boot-login.zstd` to the qemu cwd
+# Shared with the regular real-run tests (single.yaml, multi.yaml). QFlex's
+# fw-qemu savevm writes an external `boot-login.zstd` to the qemu cwd
 # (`<exp>/run/`) — sharing the experiment folder is what lets subsequent
 # loadvm runs find that file.
 #
@@ -82,7 +81,7 @@ def test_init_alpine_boot_login_savevm(dev_container):
 
     Wipes the experiment folder so set_up_folders() regenerates core_info.csv
     against this run's actual core_count / doubled_vcpu (mirrors the cleanup
-    used by tests/test_real_runs.py and test_real_runs_savevm.py).
+    used by the other real-run tests).
     """
     mounting = dev_container
 

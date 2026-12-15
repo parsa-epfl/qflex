@@ -3,21 +3,20 @@
 # load_savevm_loaded_master.exp on node 0. The load phase has already done
 # `loadvm booted`, so the guest is back at the logged-in shell prompt — no
 # re-login needed. Runs your INSERT YOUR SETUP HERE block, then waits for
-# THIS node's per-node `save_snapshot()` to finalise (by polling this node's
-# own Load.log for the savevm completion line — the last printf inside migration/savevm.c's
-# save_snapshot).
+# the master's load_done.flag (written after the master saw its own
+# `savevm loaded: complete` line plus a settle sleep) before quitting.
 #
 # DOES NOT issue `savevm` over the monitor. PDES `savevm` is master-only — the
 # master's monitor command drives a distributed drain that automatically
 # writes every node's per-node qcow2; we just have to stay alive long enough
 # for our end of the drain to finalise.
 #
-# Why poll for the savevm completion line and not just `expect eof`:
+# Why wait for the master's flag and not just `expect eof`:
 #   `expect eof` reactively waits for the executor's `_kill_peer_qemus` to
 #   SIGKILL our QEMU after master's `quit` — that's timing-dependent and can
 #   land *before* our per-node save has finalised, leaving our qcow2 with no
-#   `loaded` snapshot. The savevm completion line marker is the deterministic signal
-#   that our local save_snapshot returned. Peer-kill remains the safety net.
+#   `loaded` snapshot. The master writes the flag only after every node's
+#   per-node save has landed. Peer-kill remains the safety net.
 #
 # Note the path target: `$exp_folder/Load.log` — load-phase qemu stdout lands
 # in Load.log (not Boot.log). The boot-side mirror polls Boot.log; here we
@@ -127,7 +126,7 @@ proc quit_qemu {monitor_port} {
 
 # Poll a file for a literal substring with a wall-clock budget. min_count
 # lets a single Load.log host multiple savevm rounds — pass 2 on the second
-# call so we don't match the first savevm's still-present log 7. Used to
+# call so we don't match the first savevm's still-present completion line. Used to
 # wait for per-node savevm to complete via qemu's savevm completion line
 # (last thing save_snapshot() emits before returning).
 proc wait_for_substring {path needle budget_seconds {min_count 1}} {
@@ -369,7 +368,7 @@ if {[catch {set f [open $load_ramp_up_done_flag "w"]; close $f} err]} {
 }
 
 # --- 3. Wait for master's second savevm 'loaded' to finalise ----------------
-# Master will issue `savevm loaded`, wait for log 7, sleep 10, then write
+# Master will issue `savevm loaded`, wait for its completion line, sleep 10, then write
 # load_done.flag and `quit`. Budget: BUDGET_CHECKPOINTING_S covers the
 # savevm + settle.
 puts "follower: waiting for master's $load_done_flag (master is doing second savevm 'loaded')..."
@@ -377,8 +376,8 @@ wait_for_file $load_done_flag $BUDGET_CHECKPOINTING_S
 puts "follower: saw master's final sentinel; closing follower qemu."
 
 # --- 4. Quit follower qemu cleanly ------------------------------------------
-# By now master has issued `quit` on its own qemu — END_OF_EMULATION may
-# have already cascaded over PDES and closed our qemu too. quit_qemu's
+# By now master has issued `quit` on its own qemu — the PDES exit handshake
+# may have already closed our qemu too. quit_qemu's
 # `catch {connect_telnet}` handles either case (live monitor → send quit;
 # dead monitor → return silently).
 quit_qemu $monitor_port

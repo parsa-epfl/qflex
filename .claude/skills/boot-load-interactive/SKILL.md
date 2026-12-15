@@ -14,7 +14,7 @@ This is the part most people get wrong. Don't conflate these:
 | Channel | What it does | How QEMU exposes it | What it CAN'T do |
 |---|---|---|---|
 | **Serial console** | The guest OS's `tty`. Login prompt, shell, `dmesg`, `apk add`, your shell pipeline output. Bidirectional. | `-serial <chardev>` — common targets: `mon:stdio`, `file:serial.log`, `telnet:127.0.0.1:<port>,server,nowait`, a Unix socket. | Cannot pause/savevm the VM. It's just the guest's stdin/stdout. |
-| **HMP / QMP monitor** | The *VM-level* control surface of QEMU itself: `savevm`, `loadvm`, `quit`, `info status`, `cont`, `stop`, `sendkey`. Operates on the VM, not the guest. | `-monitor <chardev>`. Today's `use_telnet_monitor=True` ([commands/qemu.py:72-74](../../../commands/qemu.py#L72)) puts it on `telnet:127.0.0.1:<telnet_port>`. | Cannot run a guest command like `apt-get install foo`. The monitor sees QEMU's perspective, not the guest OS. (`sendkey` exists but typing entire installs as keystrokes is impractical.) |
+| **HMP / QMP monitor** | The *VM-level* control surface of QEMU itself: `savevm`, `loadvm`, `quit`, `info status`, `cont`, `stop`, `sendkey`. Operates on the VM, not the guest. | `-monitor <chardev>`. Today's `use_telnet_monitor=True` ([commands/qemu.py](../../../commands/qemu.py)) puts it on `telnet:127.0.0.1:<telnet_port>`. | Cannot run a guest command like `apt-get install foo`. The monitor sees QEMU's perspective, not the guest OS. (`sendkey` exists but typing entire installs as keystrokes is impractical.) |
 | **Guest agent** | The guest's *agent* (`qemu-guest-agent`) speaks structured QMP back to the host: `guest-exec`, `guest-file-write`, `guest-fsfreeze`, etc. | `-chardev socket,...,id=qga0 -device virtio-serial -device virtserialport,chardev=qga0,name=org.qemu.guest_agent.0`. Requires `qemu-guest-agent` installed *and running* in the guest. | Useless before the guest is set up the first time — there's no agent yet. So it can't bootstrap a brand-new VM. |
 
 **Implications:**
@@ -95,7 +95,7 @@ expect "(qemu) "         ; send "savevm base\r"
 expect "(qemu) "         ; send "quit\r"
 ```
 
-`expect` and `telnet` are already installed in the dev Docker image (commit 6c2dce6).
+`expect` and `telnet` are already installed in the dev Docker image.
 
 ### Path A under multi-node: master vs non-master scripts
 

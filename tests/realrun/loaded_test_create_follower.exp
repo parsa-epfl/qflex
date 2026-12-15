@@ -1,8 +1,8 @@
 #!/usr/bin/env expect
 # Follower driver for the `loaded-test` snapshot creation. Mirror of
-# ping_savevm_master.exp:
+# loaded_test_create_master.exp:
 #   * login as qflex, set 192.168.100.2 on the PDES NIC,
-#   * `ping 192.168.100.1 -c 1000000 -W 2000 -i 0.001` in the background,
+#   * `ping 192.168.100.1 -c 1000000 -W 2000 -i 0.1` in the background,
 #   * wait for the first incoming ICMP echo from .1,
 #   * touch node<N>_at_first_echo.flag (master polls this),
 #   * tail OWN Boot.log for the savevm completion line (deterministic per-node savevm
@@ -10,7 +10,7 @@
 #   * touch node<N>_savevm_done.flag,
 #   * quit_qemu.
 #
-# Refuses to run on node 0 / single-node — that branch uses ping_savevm_master.exp.
+# Refuses to run on node 0 / single-node — that branch uses loaded_test_create_master.exp.
 
 set timeout 900
 
@@ -31,7 +31,7 @@ set my_savevm_done_flag    "$group_folder/node${node_number}_savevm_done.flag"
 set my_boot_log            "$exp_folder/Boot.log"
 
 if {$node_number == 0 || $node_number == -1} {
-    puts "ERROR: ping_wait.exp ran on node $node_number — only multi-node followers (node_number > 0) should run this script. Master/single-node use ping_savevm_master.exp"
+    puts "ERROR: loaded_test_create_follower.exp ran on node $node_number — only multi-node followers (node_number > 0) should run this script. Master/single-node use loaded_test_create_master.exp"
     exit 1
 }
 
@@ -161,7 +161,7 @@ expect {
 }
 expect -re {[\$#] +}
 
-# See ping_savevm_master.exp for the IPSETUP_RC$? marker rationale.
+# See loaded_test_create_master.exp for the IPSETUP_RC$? marker rationale.
 send "doas ip addr add 192.168.100.2/24 dev $iface && doas ip link set $iface up; echo IPSETUP_RC\$?\r"
 expect {
     timeout { puts "ERROR: ip configuration timed out"; quit_qemu $monitor_port; exit 1 }
@@ -202,9 +202,9 @@ send "\003"
 set timeout $BUDGET_PROMPT_S
 expect -re {[\$#] +}
 
-# Kill the 1ms ping BEFORE master fires savevm — otherwise loaded-test snapshot
+# Kill the ping BEFORE master fires savevm — otherwise loaded-test snapshot
 # resumes the ping on every loadvm and wwt_recivied_callback aborts qemu under
-# sync=true / 100µs latency. See create_master.exp's matching pkill.
+# sync=true / 100µs latency. See loaded_test_create_master.exp's matching pkill.
 send "pkill -f 'ping 192'\r"
 expect -re {[\$#] +}
 send "sleep 1\r"

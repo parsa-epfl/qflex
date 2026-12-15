@@ -10,7 +10,8 @@ from .conftest import (
 
 def test_functional_warming_two_nodes(multi_context_for_phase):
     """Vanilla two-node FW: same master-first invariant. The `fw` phase
-    overlay in dc-multi.yaml supplies sample_size — driven from YAML, not the
+    overlay in
+    multi.yaml supplies sample_size — driven from YAML, not the
     constructor."""
     from commands.functional_warming import FunctionalWarming
     ctx = multi_context_for_phase("fw")

@@ -315,7 +315,7 @@ pub const IDX_WIDTH: usize = 21; // Number of bits used to index the PHT.
 pub const N_BLK: usize = 32; // Number of blocks in the region.
 pub const PC_WIDTH: usize = IDX_WIDTH - N_BLK.trailing_zeros() as usize; // The number of PC bits used to index
 pub const SAT_CNT: bool = false; // Whether to use saturating counters or store bit patterns
-pub const SEP_RDWR: bool = false; // Whether to seperate read and write patterns
+pub const SEP_RDWR: bool = false; // Whether to separate read and write patterns
 pub const ROT: bool = false; // Whether to rotate the patterns when stored
 pub const PERFECT_PHT: bool = false; // Whether to use perfect PHT
 

@@ -1,10 +1,9 @@
 """Real-run tests — actually invoke `./dep` to start a background dev container,
 exec qflex commands inside it, and (in the heavyweight case) run a real QEMU boot.
 
-Enabled by default (provided docker is reachable + the qflex image is local).
-Opt in with `QFLEX_REAL_RUN_TESTS=1`. The bootstrap snapshot these tests
-loadvm from is created by tests/test_real_runs_init.py, gated separately by
-`QFLEX_INIT_TEST=1` — see that file's docstring.
+Opt in with `QFLEX_REAL_RUN_TESTS=1` (docker reachable + the qflex image local).
+The bootstrap snapshot these tests loadvm from is created by
+tests/test_boot_login_bootstrap.py, gated separately by `QFLEX_INIT_TEST=1`.
 
 All knobs the test depends on (experiment name, interaction_script, use_gdb,
 loadvm_name, …) live in the per-test YAML under tests/realrun/. The python here
@@ -58,7 +57,7 @@ def test_alpine_login_and_ls_real_run(dev_container):
     tests/realrun/login_and_ls.exp, verify the captured ls output is non-empty."""
     mounting = dev_container
 
-    # Skip cleanly if the bootstrap snapshot hasn't been created yet. We check
+    # Fail with a bootstrap hint if the snapshot hasn't been created yet. We check
     # the external .zstd file (which carries the real VM state) rather than
     # only the qcow2 internal entry — `delvm` removes the qcow2 entry but not
     # the .zstd, so the two can disagree.

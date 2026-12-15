@@ -330,7 +330,7 @@ set timeout $BUDGET_PROMPT_S
 expect { timeout { } -re {[\$#] +} }
 puts "wsv: web_server container started."
 
-# --- 7b. Point Elgg's wwwroot at the master's wire IP -----------------------
+# --- 8. Point Elgg's wwwroot at the master's wire IP -----------------------
 # The web_server image bakes $CONFIG->wwwroot = https://127.0.0.1:8443/ in
 # settings.php; Elgg builds its login-redirect + notifications URLs from it, so
 # the follower's faban would chase its own 127.0.0.1 and every getNotifications

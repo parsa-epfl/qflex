@@ -154,7 +154,7 @@ if {!$root} {
 check "root shell" "\[ \$(id -u) = 0 \]"
 run "cd /home/qflex"
 
-# --- 3. Find the NICs by MAC, never by name ------------------------------------
+# --- 2. Find the NICs by MAC, never by name ------------------------------------
 set NIC0 ""; set NIC1 ""; set NICI ""
 set timeout $BUDGET_PROMPT_S
 send "for d in /sys/class/net/*; do echo QNIC \$(basename \$d) \$(cat \$d/address); done; printf 'QEOC%s\\n' \"\$\$\"\r"
@@ -172,7 +172,7 @@ note "QFLEX2NIC nic0=$NIC0 ($MAC_NIC0) nic1=$NIC1 ($MAC_NIC1) inet=$NICI"
 check "nic0 up"      "ip link set $NIC0 up && sleep 1 && \[ \$(cat /sys/class/net/$NIC0/carrier) = 1 \]"
 check "nic1 up"      "ip link set $NIC1 up && sleep 1 && \[ \$(cat /sys/class/net/$NIC1/carrier) = 1 \]"
 
-# --- 4. Guest tools (nsenter needed for the client namespace; no iptables: the client targets the wire IP) ----------
+# --- 3. Guest tools (nsenter needed for the client namespace; no iptables: the client targets the wire IP) ----------
 set timeout $BUDGET_PROMPT_S
 set missing ""
 send "for t in ip nsenter netstat nc; do which \$t >/dev/null 2>&1 || echo QMISSING \$t; done; printf 'QEOC%s\\n' \"\$\$\"\r"
@@ -192,7 +192,7 @@ if {[lsearch $missing nsenter] >= 0} {
     check "apk add util-linux" "apk add util-linux" 1800
 }
 
-# --- 5. Pin NIC0 -> cpu0, NIC1 -> cpu1 (IRQ affinity + RPS/XPS), verified by read-back ----
+# --- 4. Pin NIC0 -> cpu0, NIC1 -> cpu1 (IRQ affinity + RPS/XPS), verified by read-back ----
 send "cat > ./pin_nic.sh <<'WRITE_PIN_EOF'\r"
 send "#!/bin/sh\r"
 send "NIC=\$1; CPU=\$2; MASK=\$((1<<CPU)); rc=0\r"
@@ -209,7 +209,7 @@ run "chmod +x ./pin_nic.sh"
 check "pin nic0 cpu0" "./pin_nic.sh $NIC0 0"
 check "pin nic1 cpu1" "./pin_nic.sh $NIC1 1"
 
-# --- 6. Server side: NIC0 = 192.168.100.1, client MAC pinned ----------------------
+# --- 5. Server side: NIC0 = 192.168.100.1, client MAC pinned ----------------------
 run "ip addr flush dev $NIC0; ip addr add 192.168.100.1/24 dev $NIC0"
 check "server arp pin" "arp -s 192.168.100.2 $MAC_NIC1 -i $NIC0"
 
@@ -238,7 +238,7 @@ expect { timeout { } -re {[\$#] +} }
 puts "ws: server up. Settling 5s..."
 sleep 5
 
-# --- 7. Client container in its OWN network namespace (--network none), NIC1 moved into it ----
+# --- 6. Client container in its OWN network namespace (--network none), NIC1 moved into it ----
 # The entrypoint waits for /out/go so the network is proven before any workload traffic; the client takes the
 # server IP as its first argument (the single-node client.sh arguments otherwise). The image's own entrypoint is
 # read back with docker inspect and exec'ed by the gating wrapper.
@@ -281,7 +281,7 @@ send "WRITE_CNET_EOF\r"
 run "chmod +x ./client_net.sh"
 check "client netns plumbing" "./client_net.sh $CPID $NIC1"
 
-# --- 8. Prove the path before any workload traffic --------------------------------
+# --- 7. Prove the path before any workload traffic --------------------------------
 # wire RTT >= 0.15 ms (virtual time; 100 us per hop), NIC counters move, client lo does not, MACs pinned, 8983 reachable.
 send "cat > ./verify_path.sh <<'WRITE_VERIFY_EOF'\r"
 send "#!/bin/sh\r"
@@ -301,7 +301,7 @@ send "WRITE_VERIFY_EOF\r"
 run "chmod +x ./verify_path.sh"
 check "path over the wire" "./verify_path.sh $CPID $NIC0 $NIC1" 300
 
-# --- 9. Release the client: faban ramp-up (same marker as single-node) -------
+# --- 8. Release the client: faban ramp-up (same marker as single-node) -------
 run "touch wsout/go"
 puts "ws: client released; tailing wsout/ws_client.out for 'Ramp up completed'..."
 send "tail -f wsout/ws_client.out\r"
@@ -315,7 +315,7 @@ set timeout $BUDGET_PROMPT_S
 expect { timeout { } -re {[\$#] +} }
 puts "ws: ramp-up done, client running."
 
-# --- 10. Post-workload proof: all port-8983 peers are 192.168.100.2, never 127.0.0.1 ----------
+# --- 9. Post-workload proof: all port-8983 peers are 192.168.100.2, never 127.0.0.1 ----------
 send "cat > ./final_check.sh <<'WRITE_FINAL_EOF'\r"
 send "#!/bin/sh\r"
 send "PID=\$1; NIC0=\$2; NIC1=\$3; N=\"nsenter -t \$PID -n\"; rc=0\r"
@@ -337,7 +337,7 @@ sleep 5
 catch {close -i $serial_sid}
 catch {wait -i $serial_sid}
 
-# --- 11. savevm loaded via the monitor -------------------------------------------
+# --- 10. savevm loaded via the monitor -------------------------------------------
 set monitor_sid [connect_telnet 127.0.0.1 $monitor_port $BUDGET_DEFAULT_S]
 set spawn_id $monitor_sid
 set timeout $BUDGET_DEFAULT_S

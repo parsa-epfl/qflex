@@ -156,7 +156,7 @@ That's also why WormCache doesn't have to know about multi-node: when it fires `
 One paragraph each. Each submodule has its own `MULTI_NODE.md` for the full story.
 
 - **[qemu-pdes/](qemu-pdes/)** — owns the PDES source (`net/pdes-*.c`, `include/net/pdes-*.h`): engine, WWT, shm communicator, distributed-snapshot drain. Compiled into both QEMU forks; edit it once.
-- **[fw-qemu/](fw-qemu/)** ([MULTI_NODE.md](fw-qemu/MULTI_NODE.md)) — the FW fork. Provides virtual time during phases 1–3 via icount. Loads [WormCache](WormCache/) as a `-plugin`. The fork that the `multi` Typer command launches.
+- **[fw-qemu/](fw-qemu/)** ([MULTI_NODE.md](fw-qemu/MULTI_NODE.md)) — the FW fork. Provides virtual time during phases 1–3 via icount. Loads [WormCache](WormCache/) as a `-plugin`.
 - **[timing-qemu/](timing-qemu/)** ([MULTI_NODE.md](timing-qemu/MULTI_NODE.md)) — the timing fork, used in phase 4. Provides virtual time via Flexus cycle count surfaced by the middleware tick — **not** icount.
 - **[timing-qemu/middleware/](timing-qemu/middleware/)** ([MULTI_NODE.md](timing-qemu/middleware/MULTI_NODE.md)) — owns the pause handshake (`pause`/`resume`/`is_paused` in `FLEXUS_API_t`) and the virtual-time path (Flexus's `tick` callback into QEMU). `snapvm-external` writes the per-node CPU+memory state during distributed snapshots.
 - **[flexus/](flexus/)** ([MULTI_NODE.md](flexus/MULTI_NODE.md)) — **is the clock** in the timing phase. Implements pause/resume/is_paused so PDES (via the middleware) can stall it on a sync boundary. Cycle count from `tick` is what becomes virtual time for PDES.

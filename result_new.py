@@ -19,9 +19,7 @@ from rich.align import Align
 INTERVAL = 100000  # overridden by --interval (the experiment's stat_interval_cycles)
 MEASURE_UNITS = 1  # overridden by --measure-units (the experiment's measurement_ratio)
 FREQ_GHZ = 2.0  # GHz; overridden by --freq-ghz (the experiment's machine_freq_ghz)
-# TODO: the `* FREQ_GHZ` factor was commented out of the IPC denominators below so this
-# script matches result.py (treats INTERVAL as cycles, not ns). Was making every value
-# half. Check later why it was there — i.e. whether sys_cycles/INTERVAL is really ns.
+# TODO the IPC denominators treat INTERVAL as cycles (as result.py does); confirm sys_cycles/INTERVAL is cycles, not ns.
 
 console = Console()
 
@@ -982,10 +980,10 @@ def analyze_sampling_unit(
 
             # Drop NaN and zero (idle) snapshots — consistent with the other reporting paths.
             valid_data = [x for x in snapshot_group_u_ipc]
-            unvalid_count = len(snapshot_group_u_ipc) - len(valid_data)
-            if unvalid_count > 0:
+            invalid_count = len(snapshot_group_u_ipc) - len(valid_data)
+            if invalid_count > 0:
                 console.print(
-                    f"[yellow]Warning: Dropped {unvalid_count} snapshots with NaN or zero U-IPC (idle or invalid data) for this group[/yellow]"
+                    f"[yellow]Warning: Dropped {invalid_count} snapshots with NaN or zero U-IPC (idle or invalid data) for this group[/yellow]"
                 )
 
             if len(valid_data) == 0:

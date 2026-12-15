@@ -183,7 +183,7 @@ def get_err_file_address(self):
     return f"{self.experiment_context.get_partition_folder()}/err"
 ```
 
-(see [run_idx.py:18-22](../../../commands/run_idx.py#L18)). The bash string then redirects `> <log> 2> <err>` for its own internal use (orthogonal to the multi-experiment leaf-level redirect which targets `<sub_folder>/<phase>.log/.err`).
+(see [run_idx.py](../../../commands/run_idx.py)). The bash string then redirects `> <log> 2> <err>` for its own internal use (orthogonal to the multi-experiment leaf-level redirect which targets `<sub_folder>/<phase>.log/.err`).
 
 ## `SimpleCMDExecutor`
 

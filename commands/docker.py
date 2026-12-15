@@ -199,7 +199,7 @@ class DockerBuild(Executor):
 
         cache_flag = " --no-cache" if self.no_cache else ""
 
-        # TODO do some docker renamig
+        # TODO do some docker renaming
         dep_image_name = "qflex-dependencies"
         dep_docker_build_cmd = [
             f"""docker buildx build{cache_flag} -t {dep_image_name} . -f Dockerfile
@@ -207,7 +207,7 @@ class DockerBuild(Executor):
         ]
 
 
-        # TODO centeralize the ghcr.io/parsa-epfl/qflex part
+        # TODO centralize the ghcr.io/parsa-epfl/qflex part
         if not self.worm_only:
             base_image_build_cmd = [
                 f"""
@@ -232,7 +232,7 @@ class DockerBuild(Executor):
             """,
             f"docker tag {local_worm_name} {ghcr_worm_name}"
         ]
-        # TODO add a seperate debug image that has the files that can be used for compilation and developement without remaking the docker image
+        # TODO add a separate debug image that has the files that can be used for compilation and development without remaking the docker image
         worm_image_push_cmd = [
             f"docker push {ghcr_worm_name}"
         ]

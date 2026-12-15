@@ -248,7 +248,7 @@ sleep 5
 
 # faban keeps running in the background container so savevm snapshots the live workload.
 
-# --- 7. savevm loaded via the monitor ---------------------------------------
+# --- 6. savevm loaded via the monitor ---------------------------------------
 
 set monitor_sid [connect_telnet 127.0.0.1 $monitor_port $BUDGET_DEFAULT_S]
 set spawn_id $monitor_sid

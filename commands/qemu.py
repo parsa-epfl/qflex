@@ -192,7 +192,7 @@ class QemuCommonArgParser:
             print("="*50+"Quantum command arguments:"+"="*50)
             print(quantum_command if quantum_command else "(quantum disabled)")
             return quantum_command
-        # TODO check why 53 : checked this is a check done to see whether or not we need to do checkpointing, with the assumption being it will usually be way less than the sampling interval
+        # TODO 53 is the checkpoint-check period; it must stay far below the sampling interval
         if self.simulation_context.is_parallel:
             quantum_command = f'   -quantum size={self.simulation_context.quantum_size},check_period={int(self.simulation_context.quantum_size * check_period_quantum_coeff)} '
         else:

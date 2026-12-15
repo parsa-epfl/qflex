@@ -13,7 +13,7 @@ def test_run_single_partition_two_nodes(multi_context_for_phase):
     its idxs sequentially via SequentialGroupExecutor; at the per-(partition, idx)
     leaf the master goes first, then the follower. warming_ratio /
     measurement_ratio come from the run_single_partition phase overlay in
-    dc-multi.yaml."""
+    multi.yaml."""
     from commands.run_single_partition import RunSinglePartitionCommand
     from commands.config import clone_experiment_context
 

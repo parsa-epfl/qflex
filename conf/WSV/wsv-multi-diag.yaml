@@ -1,8 +1,7 @@
 # DIAGNOSTIC ONLY — loadvm the `loaded` snapshot (server+memcache+db+faban
-# already running in it) and dump the web_server container's logs to find why
-# getNotifications returns non-200. Does NOT savevm. Run:
+# already running in it) and dump the web_server container's logs. Does NOT savevm. Run:
 #   ./qflex load -c conf/WSV/wsv-multi-diag.yaml
-# Reuses the same per-node qcow2s (root-node{0,1}.qcow2) which hold `loaded`.
+# Reuses the same per-node qcow2s (root-multi-node-{0,1}.qcow2) which hold `loaded`.
 extends: wsv-multi
 
 load:

@@ -5,7 +5,7 @@
 # back, signals the follower, waits for the follower to also have its first
 # echo, then `savevm loaded-test` over the monitor and quits.
 #
-# Refuses to run on a non-master multi-node leaf — non-master uses ping_wait.exp.
+# Refuses to run on a non-master multi-node leaf — non-master uses loaded_test_create_follower.exp.
 #
 # Coordination uses the same per-node-flag handshake as boot_login_savevm.exp:
 #   * node1_at_first_echo.flag — follower signals "I see incoming pings"
@@ -31,7 +31,7 @@ set follower_savevm_done   "$group_folder/node1_savevm_done.flag"
 
 # Master is node 0; -1 (single-node) doesn't run pings (no peer). Refuse other.
 if {$node_number != 0} {
-    puts "ERROR: ping_savevm_master.exp ran on node $node_number — only node 0 (master of a multi-node setup) should run this script. Use ping_wait.exp for non-master leaves."
+    puts "ERROR: loaded_test_create_master.exp ran on node $node_number — only node 0 (master of a multi-node setup) should run this script. Use loaded_test_create_follower.exp for non-master leaves."
     exit 1
 }
 
@@ -146,8 +146,7 @@ if {[catch {open $out_path "w"} f]} {
 # The PDES NIC is the virtio-net-pci with MAC 52:54:00:aa:bb:00 (master = node 0,
 # i = 0 → mac suffix 00; see commands/config.py:setup_nic_args). We discover
 # the iface name by MAC because Alpine's eth0/eth1 ordering depends on probe
-# order and isn't guaranteed across boots. `sudo` is required for `ip addr add` —
-# the qflex user must be in the sudoers group of the boot-login image.
+# order and isn't guaranteed across boots. `ip addr add` needs root: `doas` (see below).
 
 send "MAC=52:54:00:aa:bb:00; IFACE=\$(ip -o link | grep -i \"\$MAC\" | awk -F': ' '{print \$2}'); echo IFACE=\$IFACE\r"
 expect {
@@ -221,8 +220,8 @@ if {[catch {set f [open $my_at_first_echo_flag w]; close $f} err]} {
 wait_for_file $follower_first_echo $BUDGET_CHECKPOINTING_S
 puts "saw follower's first-echo flag: $follower_first_echo"
 
-# --- 4b. Kill the 1ms ping BEFORE savevm -----------------------------------
-# Otherwise loaded-test snapshot has `ping -i 0.001 -c 1000000` running, which
+# --- 4b. Kill the ping BEFORE savevm -----------------------------------
+# Otherwise loaded-test snapshot has `ping -i 0.1 -c 1000000` running, which
 # resumes on every loadvm and immediately blasts the PDES wire under sync=true /
 # 100µs latency — wwt_recivied_callback aborts qemu before the load-side .exp
 # can type its first command. Killing here makes the snapshot clean.

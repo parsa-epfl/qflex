@@ -25,9 +25,9 @@
 #       cloudsuite/web-serving:faban_client
 #   We change --cpuset-cpus=1 → --cpuset-cpus=0 because this leaf runs at
 #   -smp 1 (doubled_vcpu: false), so cpu 1 does not exist and docker would
-#   refuse the container. After the rewrite + container start we send
-#   `./run/entrypoint.sh 192.168.100.1 4 --encryption=1 ...` inside the
-#   faban container's bash — that's the actual benchmark launch, target IP
+#   refuse the container. After the rewrite we start the faban container with
+#   wsv_faban_entry.sh as its entrypoint (no interactive bash) — that's the
+#   actual benchmark launch, target IP
 #   is master over the PDES wire (port 8443 on nginx, whose advertised
 #   address master's load_savevm_loaded_master.exp sets to 192.168.100.1).
 # =============================================================================

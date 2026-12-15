@@ -1,6 +1,6 @@
 # SINGLE single-node real-run YAML — drives every non-init single-node test
 # phase via the same `./qflex <phase> -c tests/realrun/dc-single.yaml` pattern.
-# Currently the only consumer is tests/test_real_runs.py::test_alpine_login_and_ls_real_run,
+# Currently the only consumer is tests/test_dev_container_smoke.py,
 # but the file is structured the same as dc-multi.yaml so future single-node
 # pipeline tests can drop in command sections without spawning new YAMLs.
 #

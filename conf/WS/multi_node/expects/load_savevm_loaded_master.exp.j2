@@ -116,7 +116,7 @@ proc quit_qemu {monitor_port} {
 
 # Poll a file for a literal substring with a wall-clock budget. min_count
 # lets a single Load.log host multiple savevm rounds — pass 2 on the second
-# call so we don't match the first savevm's still-present log 7. Used to
+# call so we don't match the first savevm's still-present completion line. Used to
 # wait for per-node savevm to complete via qemu's savevm completion line
 # (last thing save_snapshot() emits before returning).
 proc wait_for_substring {path needle budget_seconds {min_count 1}} {
@@ -370,9 +370,9 @@ expect {
     "(qemu) "
 }
 
-# (qemu) prompt comes back AFTER save_snapshot returns, but its log 7 printf
+# (qemu) prompt comes back AFTER save_snapshot returns, but its completion line
 # goes through a different stream (qemu's stdout → Load.log via bash
-# redirect, vs the monitor chardev). Wait explicitly for log 7 to land in
+# redirect, vs the monitor chardev). Wait explicitly for it to land in
 # Load.log so we're certain the per-node save finalised before we touch the
 # sentinel.
 puts "master: savevm command returned; polling Load.log for the savevm completion line..."
@@ -425,7 +425,7 @@ if {[catch {set f [open $load_done_flag "w"]; close $f} err]} {
 
 # --- 5. Quit master qemu cleanly --------------------------------------------
 # spawn_id is still the monitor — send `quit` directly. Master's `quit` will
-# cascade END_OF_EMULATION to the follower's qemu via PDES; follower's script
+# cascade the PDES exit (`CTRL_CLEANUP`) to the follower's qemu; follower's script
 # wakes from its wait_for_file load_done.flag and quits its own qemu next.
 puts "master: closing master qemu via monitor 'quit'."
 send "quit\r"

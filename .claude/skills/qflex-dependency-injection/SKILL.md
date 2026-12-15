@@ -39,14 +39,14 @@ Real examples: [tests/realrun/base.yaml](../../../tests/realrun/base.yaml) (only
 
 | Key | Purpose |
 |---|---|
-| `_target_` | **Required.** Fully-qualified callable, `pkg.module.Name`. A class returns itself; a factory function **must** have a `-> ReturnType` annotation (enforced by `get_return_type` in [di_loader.py:82](../../../dep_injection/di_loader.py#L82)). |
+| `_target_` | **Required.** Fully-qualified callable, `pkg.module.Name`. A class returns itself; a factory function **must** have a `-> ReturnType` annotation (enforced by `get_return_type` in [di_loader.py](../../../dep_injection/di_loader.py)). |
 | `_scope_` | Optional. Only `singleton` is recognized. Anything else raises. |
 | `_name_` | Optional. Named binding — lets two components produce the same return type. Implemented internally as a dynamic subclass `type(f"{cls.__name__}__{name}", (cls,), {})` so the injector treats them as distinct types. |
 | `_deps_` | Optional. Explicit wiring for non-primitive params. `param_name: {name: '<other-component>'}` for scalar deps; `[{name: '...'}, {name: '...'}]` for `list[T]` deps. |
 
 Everything else is passed straight to the target as a kwarg.
 
-## Param resolution rules ([di_loader.py:113](../../../dep_injection/di_loader.py#L113))
+## Param resolution rules ([di_loader.py](../../../dep_injection/di_loader.py))
 
 `ConfigDrivenModule.configure` walks the components in two passes. For each component:
 
@@ -74,7 +74,7 @@ A phase overlay is a top-level block whose key matches the running Typer command
 
 Flat-key forms — `boot: { latencies_ns_list: [...] }` — are **rejected** by [`_apply_phase_overlay`](../../../dep_injection/config_loader.py) so they don't silently no-op or land somewhere unexpected.
 
-Worked example for [conf/WS/multi_node/ws-multi.yaml](../../../conf/WS/multi_node/ws-multi.yaml): boot needs a relaxed wire (high latency, sync off) but every other phase keeps the per-leaf default. Each leaf hardcodes `latencies_ns_list: [100000]`, so a phase `_leaf_defaults` change wouldn't beat it — use `components.<name>` instead:
+Worked example for [conf/WS/multi_node/ws-multi.yaml](../../../conf/WS/multi_node/ws-multi.yaml): boot needs a relaxed wire (high latency, sync off) but every other phase keeps the per-leaf default. Each leaf sets `nics: [{…, latency_ns: 100000, sync: true}]`, so a phase `_leaf_defaults` change wouldn't beat it — use `components.<name>` instead:
 
 ```yaml
 boot:
@@ -142,6 +142,6 @@ In both cases, also add `Annotated[T, Field(description="...")] = default` to th
 - [dep_injection/builder.py](../../../dep_injection/builder.py) — `build_experiment_context`. Top-level entry; small.
 - [dep_injection/config_loader.py](../../../dep_injection/config_loader.py) — `load_config` (extends → phase overlay → `_base_:`), `_apply_phase_overlay`, `_apply_component_bases`, `apply_cli_overrides`.
 - [dep_injection/di_loader.py](../../../dep_injection/di_loader.py) — `ConfigDrivenModule`, `find_typed_deps`, `get_return_type`, `_unwrap_optional`/`_unwrap_list`. The real engine.
-- [commands/config.py:467](../../../commands/config.py#L467) — `create_experiment_context`, the canonical factory.
+- [commands/config.py](../../../commands/config.py) — `create_experiment_context`, the canonical factory.
 - [conf/](../../../conf/) — example YAMLs.
 - [tests/test_dep_injection_phase.py](../../../tests/test_dep_injection_phase.py) — unit tests that pin the phase-overlay precedence (rule-level / per-component / flat-key rejection / extends-chain merge).

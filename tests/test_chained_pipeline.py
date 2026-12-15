@@ -12,10 +12,9 @@ Chain:
     fw selected     (test_05 — runs `./qflex fw` against init-warm result; sample_size from YAML)
 
 Each test gates itself on the previous test's snapshot via `require_snapshot`,
-so a missing earlier step shows up as a SKIP rather than a misleading FAIL.
+so a missing earlier step fails with a pointer to the step that produces it.
 
-Same gating as the rest of the real-run suite: enabled by default, set
-opt in with `QFLEX_REAL_RUN_TESTS=1`. Init bootstrap (boot-login) lives in
+Same gating as the rest of the real-run suite: opt in with `QFLEX_REAL_RUN_TESTS=1`. Init bootstrap (boot-login) lives in
 test_boot_login_bootstrap.py and is gated separately by `QFLEX_INIT_TEST=1`.
 """
 import os
@@ -38,7 +37,7 @@ from .conftest import (
 # don't collide.
 NODE_SUB_NAMES = ("qflex_test_multi-node-0", "qflex_test_multi-node-1")
 LOADED_TEST_SNAPSHOT = "loaded-test"
-INIT_WARMED_SNAPSHOT = "init_warmed"  # hard-coded in parallel-qemu/plugins/pf_api.c
+INIT_WARMED_SNAPSHOT = "init_warmed"  # hard-coded in fw-qemu/plugins/pf_api.c
 REALRUN_YAML = "tests/realrun/dc-multi.yaml"
 PARTITION_COUNT = 4                   # `partition:` section in dc-multi.yaml
 
@@ -478,7 +477,7 @@ def test_04c_fw_parallel_2s_after_test_04(dev_container):
         timeout=1380,
     )
     assert r.returncode == 0, (
-        f"fw 10s (parallel) failed (rc={r.returncode}).\n"
+        f"fw 2s (parallel) failed (rc={r.returncode}).\n"
         f"stdout (last 2k):\n{r.stdout[-2000:]}\n"
         f"stderr (last 2k):\n{r.stderr[-2000:]}"
     )
@@ -506,7 +505,7 @@ def test_04d_fw_sequential_2s_after_test_04(dev_container):
         timeout=2760,
     )
     assert r.returncode == 0, (
-        f"fw 10s (sequential) failed (rc={r.returncode}).\n"
+        f"fw 2s (sequential) failed (rc={r.returncode}).\n"
         f"stdout (last 2k):\n{r.stdout[-2000:]}\n"
         f"stderr (last 2k):\n{r.stderr[-2000:]}"
     )
@@ -595,11 +594,11 @@ def test_05_fw_creates_per_sample_snapshots(dev_container):
 
 
 def test_06_partition_splits_samples_into_chunks(dev_container):
-    """Run `./qflex partition` to split the FW per-sample checkpoints into 5
-    partitions per node. partition.py is purely file-juggling — no qemu
+    """Run `./qflex partition` to split the FW per-sample checkpoints into
+    PARTITION_COUNT partitions per node. partition.py is purely file-juggling — no qemu
     launches — so this is fast (seconds).
 
-    `partition_count: 5` lives in the YAML (per the no-CLI-flags rule) and
+    `partition_count` lives in the YAML (per the no-CLI-flags rule) and
     is read from `ExperimentContext.partition_count` by `PartitionCommand`.
     Pre-conditions are FW per-sample files in run/ and scripts/run_flexus.sh
     from init-warm — both are produced by test_04 + test_05.
@@ -651,7 +650,7 @@ def test_06_partition_splits_samples_into_chunks(dev_container):
 
 def test_07_run_idx_single_sample(dev_container):
     """Drive `./qflex run-idx` for (partition 0, idx 0) on both nodes via the
-    dc-multi-run-idx-p0-i0.yaml fixture. Same `RunIdxCommand` the
+    dc-multi.yaml fixture (run_idx overlay). Same `RunIdxCommand` the
     `run-single-partition` and `run-partition` phases compose, just executed
     as a one-shot leaf — so this is the smallest unit of the timing pipeline.
     """
@@ -765,8 +764,8 @@ MAX_MISSING_END_LOG_PER_TEST = 0
 
 def test_08_run_single_partition_sequential_idxs(dev_container):
     """Drive `./qflex run-single-partition` for partition 0 on both nodes via
-    dc-multi-run-single-partition-p0.yaml. RunSinglePartitionCommand iterates
-    the partition's idxs sequentially (with the in-source `sleep 5` between
+    dc-multi.yaml (run_single_partition overlay). RunSinglePartitionCommand iterates
+    the partition's idxs sequentially (with the settle sleep between
     them), per node in parallel via the multi-node group dispatch. Asserts
     that every idx in partition 0 produced its Flexus per-idx output on both
     nodes.
@@ -819,7 +818,7 @@ def test_08_run_single_partition_sequential_idxs(dev_container):
 
 def test_09_run_partition_full_fanout(dev_container):
     """Drive `./qflex run-partition` (all partitions, both nodes) via
-    dc-multi-run-partition.yaml. Exercises the cross-node handshake added in
+    dc-multi.yaml (run_partition overlay). Exercises the cross-node handshake added in
     commands/run_partition.py (node 1 waits for node 0's
     RunPartitionCommand_node0.started before fanning out its own partitions)
     and the per-partition log routing to <run>/partition_<P>/run-partition.{log,err}.
@@ -835,7 +834,7 @@ def test_09_run_partition_full_fanout(dev_container):
             "tests/test_chained_pipeline.py::test_06_partition_splits_samples_into_chunks first"
         )
 
-    # All 5 partitions × ~6 idxs each × 2 nodes (parallel). At a few minutes
+    # All partitions × ~6 idxs each × 2 nodes (parallel). At a few minutes
     # per idx with Flexus, this can run many minutes; cap at 4 hours (2x the
     # original 2-hour cap because test-base-multi.yaml sets core_count=2 and
     # the run-* phases are sequential/RR).
@@ -884,7 +883,7 @@ def test_09_run_partition_full_fanout(dev_container):
     )
 
 
-def test_10_result_aggregates_to_core_info_csv(dev_container):
+def test_10_result_writes_timing_csv_and_next_sample_size(dev_container):
     """Drive `./qflex result` for both nodes. Each node's collect.py gathers the per-(partition, idx)
     Flexus stats into timing.csv and result.py computes the U-IPC sampling error per core group.
     Verifies for BOTH nodes that:

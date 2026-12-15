@@ -49,7 +49,7 @@
 #
 # We rewrite this file in-guest below before launching, replacing
 # --cpuset-cpus=8-15 → --cpuset-cpus=1-1 (match -smp 2's vCPU 1) and
-# 127.0.0.1 8 → 127.0.0.1 1 (single-thread client). Server target stays
+# 127.0.0.1 8 → 127.0.0.1 4 (four client threads). Server target stays
 # 127.0.0.1 since both share this guest's network stack.
 # =============================================================================
 
@@ -59,7 +59,7 @@ set BUDGET_INITIAL_S        10
 set BUDGET_DEFAULT_S         5
 set BUDGET_PROMPT_S         60
 set BUDGET_INSTALL_S       600     ; # apk download over NAT at idle CPU; fail fast, not the ckpt budget
-set BUDGET_WORKLOAD_INIT_S 86400   ; # 120 min for solr init + client ramp-up
+set BUDGET_WORKLOAD_INIT_S 86400   ; # solr init + client ramp-up are slow under PDES
 set BUDGET_CHECKPOINTING_S 86400
 
 set serial_port  $env(TELNET_SERIAL_PORT)
