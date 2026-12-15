@@ -524,9 +524,10 @@ class Executor(abc.ABC):
         return
 
     def get_log_file_address(self):
-        raise NotImplementedError("log_file_address is not implemented for this executor.")
+        return None   # executors without their own log file; callers treat None as "nothing to read"
+
     def get_err_file_address(self):
-        raise NotImplementedError("err_file_address is not implemented for this executor.")
+        return None
 
 
 class SimpleCMDExecutor(Executor):

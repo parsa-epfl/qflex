@@ -108,7 +108,8 @@ class StatisticalSampleCommand(Executor):
 
             # Run the phases exactly as a user would by hand; result writes NEXT_SAMPLE_SIZE per node.
             for phase in self._iteration_phases():
-                run(phase)
+                if not run(phase):
+                    raise RuntimeError(f"statistical-sample: phase {phase.__class__.__name__} failed; stopping.")
 
             nxt = self._next_sample_size()
             if nxt <= current:
