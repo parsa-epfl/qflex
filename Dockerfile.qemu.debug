@@ -21,24 +21,24 @@ ENV CFLAGS="$CFLAGS -Wno-error=incompatible-pointer-types -Wno-error=implicit-fu
 
 # bxdb: checkpoint database linked by both QEMUs (--with-bxdb) + the `bxdb` CLI copied into experiments.
 RUN make bxdb
-RUN make MODE=debug timing-qemu-config && make MODE=debug timing-qemu-build
+RUN make MODE=debug timing-qemu-config && make MODE=debug timing-qemu-build && mkdir -p /opt/qflex && mv timing-qemu-saved /opt/qflex/
 
-RUN make MODE=debug fw-qemu-config && make MODE=debug fw-qemu-build
+RUN make MODE=debug fw-qemu-config && make MODE=debug fw-qemu-build && mv fw-qemu-saved /opt/qflex/
 
-RUN test -x fw-qemu-saved/build/qemu-system-aarch64 \
- && test -x timing-qemu-saved/build/qemu-system-aarch64 \
- && test -f fw-qemu-saved/pc-bios/efi-virtio.rom \
- && test -f fw-qemu-saved/pc-bios/efi-e1000.rom
+RUN test -x /opt/qflex/fw-qemu-saved/build/qemu-system-aarch64 \
+ && test -x /opt/qflex/timing-qemu-saved/build/qemu-system-aarch64 \
+ && test -f /opt/qflex/fw-qemu-saved/pc-bios/efi-virtio.rom \
+ && test -f /opt/qflex/fw-qemu-saved/pc-bios/efi-e1000.rom
 
 # Flexus (timing model) — produces /home/dev/qflex/kraken_out/lib{knotty,semi}kraken.so
 # which set_up_folders() stages into each experiment's lib/ folder (`make kraken`, one
 # simulator per target).
 # Flexus stays -O3 here: the pre-merge debug image shipped out/lib/Release kraken libs; -O0 Flexus is ~10x slower per cycle.
-RUN make flexus-config && make kraken MODE=release
+RUN make flexus-config && make kraken MODE=release && mv kraken_out /opt/qflex/
 
-# Build outputs live outside the source tree so `./dep start-docker --debug` can mount a checkout over
-# /home/dev/qflex; the QEMU binaries find libbxdb.so through ld.so.conf (their RUNPATH names the old place).
-RUN mkdir -p /opt/qflex/bxdb && mv fw-qemu-saved timing-qemu-saved kraken_out /opt/qflex/ && mv bxdb/target /opt/qflex/bxdb/target \
+# Build outputs live outside the source tree (each step moves its own, so no layer holds them twice) so
+# `./dep start-docker --debug` can mount a checkout over /home/dev/qflex; libbxdb.so is found by SONAME via ld.so.conf.
+RUN mkdir -p /opt/qflex/bxdb && mv bxdb/target /opt/qflex/bxdb/target \
  && echo /opt/qflex/bxdb/target/release > /etc/ld.so.conf.d/qflex.conf && ldconfig
 
 CMD ["bash"]

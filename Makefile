@@ -100,8 +100,10 @@ endif
 flexus-build: kraken
 
 # bxdb: the Rust checkpoint database linked by both QEMUs (--with-bxdb) and the `bxdb` CLI qflex copies into experiments.
+# The cdylib is re-linked with a SONAME so the QEMUs record `libbxdb.so` instead of its build path (resolved via ld.so.conf in the image).
 bxdb:
 	cargo build --manifest-path bxdb/Cargo.toml -p bxdb-core -p bxdb-util --release
+	cargo rustc --manifest-path bxdb/Cargo.toml -p bxdb-core --lib --release --crate-type cdylib -- -C link-arg=-Wl,-soname,libbxdb.so
 
 flexus-clean-build:
 ifndef MODE
