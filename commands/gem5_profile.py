@@ -54,7 +54,13 @@ NETWORK = "none"
 #                   panics at boot ("Attempted to kill the idle task").
 #                   Without ACPI the guest uses the device tree, which has no
 #                   ITS node, and is the same DT as the YAML given to gem5.
-MACHINE = "virt,gic-version=3,its=off,acpi=off,virtualization=off,secure=off"
+#   dma-coherent=off : no "dma-coherent" property in the device tree, like
+#                   the DTB gem5 generates for its platform: the guest does
+#                   the cache maintenance around DMA itself instead of
+#                   assuming coherent devices (parallel-qemu machine
+#                   property).
+MACHINE = ("virt,gic-version=3,its=off,acpi=off,dma-coherent=off,"
+           "virtualization=off,secure=off")
 
 # Legacy virtio-blk-pci, matching gem5's PciVirtIO + VirtIOBlock:
 #   disable-legacy=off,disable-modern=on : legacy interface only (I/O BAR0);
