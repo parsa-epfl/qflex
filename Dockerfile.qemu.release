@@ -11,14 +11,18 @@ WORKDIR /home/dev/qflex
 # TODO address the two qemu versions
 ENV CFLAGS="$CFLAGS -Wno-error=incompatible-pointer-types -Wno-error=implicit-function-declaration -Wno-error=strict-prototypes -Wno-error=int-conversion"
 
-# bxdb: checkpoint database linked by both QEMUs (--with-bxdb) + the `bxdb` CLI copied into experiments.
-RUN make bxdb
+# Build outputs live outside the source tree (each step moves its own, so no layer holds them twice) so
+# `./dep start-docker --debug` can mount a checkout over /home/dev/qflex without hiding them.
+# bxdb: checkpoint database linked by both QEMUs (--with-bxdb) + the `bxdb` CLI copied into experiments. The QEMUs are
+# configured against the /opt/qflex copy, so their RUNPATH never points into a mounted checkout; ld.so.conf is the fallback.
+RUN make bxdb && mkdir -p /opt/qflex/bxdb && mv bxdb/target /opt/qflex/bxdb/target && cp -r bxdb/c-test /opt/qflex/bxdb/c-test \
+ && echo /opt/qflex/bxdb/target/release > /etc/ld.so.conf.d/qflex.conf && ldconfig
 RUN --mount=type=bind,source=./timing-qemu,target=/home/dev/qflex/timing-qemu,rw \
     --mount=type=bind,source=./qemu-pdes,target=/home/dev/qflex/qemu-pdes,rw \
-    make MODE=release timing-qemu-config && make MODE=release timing-qemu-build && mkdir -p /opt/qflex && mv timing-qemu-saved /opt/qflex/
+    make MODE=release BXDB=/opt/qflex/bxdb timing-qemu-config && make MODE=release timing-qemu-build && mv timing-qemu-saved /opt/qflex/
 RUN --mount=type=bind,source=./fw-qemu,target=/home/dev/qflex/fw-qemu,rw \
     --mount=type=bind,source=./qemu-pdes,target=/home/dev/qflex/qemu-pdes,rw \
-    make MODE=release fw-qemu-config && make MODE=release fw-qemu-build && mv fw-qemu-saved /opt/qflex/
+    make MODE=release BXDB=/opt/qflex/bxdb fw-qemu-config && make MODE=release fw-qemu-build && mv fw-qemu-saved /opt/qflex/
 
 RUN test -x /opt/qflex/fw-qemu-saved/build/qemu-system-aarch64 \
  && test -x /opt/qflex/timing-qemu-saved/build/qemu-system-aarch64 \
@@ -30,10 +34,5 @@ RUN test -x /opt/qflex/fw-qemu-saved/build/qemu-system-aarch64 \
 # .so files persist and set_up_folders() can symlink them into experiments later.
 RUN --mount=type=bind,source=./flexus,target=/home/dev/qflex/flexus,rw \
     make flexus-config && make kraken MODE=release && mv kraken_out /opt/qflex/
-
-# Build outputs live outside the source tree (each step moves its own, so no layer holds them twice) so
-# `./dep start-docker --debug` can mount a checkout over /home/dev/qflex; libbxdb.so is found by SONAME via ld.so.conf.
-RUN mkdir -p /opt/qflex/bxdb && mv bxdb/target /opt/qflex/bxdb/target \
- && echo /opt/qflex/bxdb/target/release > /etc/ld.so.conf.d/qflex.conf && ldconfig
 
 CMD ["bash"]

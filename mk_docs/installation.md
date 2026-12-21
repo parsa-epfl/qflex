@@ -121,9 +121,9 @@ symbolic link.
 
     | Path | What it is |
     |------|------------|
-    | `fw-qemu/build/qemu-system-aarch64`, `fw-qemu/build/qemu-img` | Functional warming QEMU |
-    | `timing-qemu/build/qemu-system-aarch64` | Detailed (timing) QEMU |
-    | `out/kraken/mem{1,2,4,6,8}/lib{knottykraken,semikraken}.so` | Flexus simulators, one variant per memory controller count |
+    | `fw-qemu-saved/build/qemu-system-aarch64`, `fw-qemu-saved/build/qemu-img` | Functional warming QEMU |
+    | `timing-qemu-saved/build/qemu-system-aarch64` | Detailed (timing) QEMU |
+    | `kraken_out/mem{1,2,4,6,8}/lib{knottykraken,semikraken}.so` | Flexus simulators, one variant per memory controller count |
     | `bxdb/target/release/bxdb` | Checkpoint database tool |
     | `out/build-env` | `nix`: experiments build WormCache with Nix too |
 
@@ -137,15 +137,15 @@ symbolic link.
     ```
 
 === "Docker"
-    Inside the container, in `/home/dev/qflex`, these files exist:
+    Inside the container, the build outputs live under `/opt/qflex` (so a checkout mounted over `/home/dev/qflex` by `--debug` never hides them):
 
     | Path | What it is |
     |------|------------|
-    | `fw-qemu-saved/build/qemu-system-aarch64`, `fw-qemu-saved/build/qemu-img` | Functional warming QEMU |
-    | `timing-qemu-saved/build/qemu-system-aarch64` | Detailed (timing) QEMU |
-    | `kraken_out/mem{1,2,4,6,8}/lib{knottykraken,semikraken}.so` | Flexus simulators, one variant per memory controller count |
-    | `bxdb/target/release/bxdb` | Checkpoint database tool |
-    | `WormCache/` | WormCache source, built for each experiment (only in the `--worm` image) |
+    | `/opt/qflex/fw-qemu-saved/build/qemu-system-aarch64`, `/opt/qflex/fw-qemu-saved/build/qemu-img` | Functional warming QEMU |
+    | `/opt/qflex/timing-qemu-saved/build/qemu-system-aarch64` | Detailed (timing) QEMU |
+    | `/opt/qflex/kraken_out/mem{1,2,4,6,8}/lib{knottykraken,semikraken}.so` | Flexus simulators, one variant per memory controller count |
+    | `/opt/qflex/bxdb/target/release/bxdb` | Checkpoint database tool |
+    | `/home/dev/qflex/WormCache/` | WormCache source, built for each experiment (only in the `--worm` image) |
     | `out/build-env` | `native`: experiments build WormCache with the container's cargo |
 
     The image provides the binaries and its own copy of the CLI; `dep start-docker` mounts only `<WORK_DIR>` (add

@@ -16,6 +16,12 @@ def test_checkout_builds_win_over_the_image(monkeypatch):
     assert cfg.find_run_file("qemu-system-aarch64") == "./fw-qemu-saved/build/qemu-system-aarch64"
 
 
+def test_raw_build_dirs_are_not_consulted(monkeypatch):
+    present = {"./fw-qemu/build/qemu-system-aarch64", "/opt/qflex/fw-qemu-saved/build/qemu-system-aarch64"}
+    monkeypatch.setattr(cfg.os.path, "exists", lambda p: p in present)
+    assert cfg.find_run_file("qemu-system-aarch64") == "/opt/qflex/fw-qemu-saved/build/qemu-system-aarch64"
+
+
 def test_missing_everywhere_names_the_recipe(monkeypatch):
     monkeypatch.setattr(cfg.os.path, "exists", lambda p: False)
     with pytest.raises(FileNotFoundError, match="make fw-qemu-build"):

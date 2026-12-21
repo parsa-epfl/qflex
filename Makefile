@@ -1,5 +1,7 @@
 export PYTHONPATH := $(PWD):$(PYTHONPATH)
 .PHONY: bxdb kraken kraken-one flexus-build
+# bxdb tree the QEMUs are configured against (headers in c-test/, libbxdb.so in target/release/); the image build points it at /opt/qflex/bxdb.
+BXDB ?= $(PWD)/bxdb
 
 
 serve-docs:
@@ -123,7 +125,7 @@ endif
 	--enable-capstone                   \
 	--enable-zstd                       \
 	--disable-werror                    \
-	--with-bxdb=$(PWD)/bxdb             \
+	--with-bxdb=$(BXDB)                 \
 	--enable-slirp                      \
 	--enable-libqflex                   \
 	--enable-snapvm-external            \
@@ -155,7 +157,7 @@ timing-qemu-build:
 
 fw-qemu-config:
 	cd fw-qemu && \
-	./configure --target-list=aarch64-softmmu --disable-gtk --enable-capstone --enable-zstd --disable-werror --with-bxdb=$(PWD)/bxdb && \
+	./configure --target-list=aarch64-softmmu --disable-gtk --enable-capstone --enable-zstd --disable-werror --with-bxdb=$(BXDB) && \
 	cd ..
 
 fw-qemu-build:

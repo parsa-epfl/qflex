@@ -33,15 +33,13 @@ MEMORY_CONTROLLER_POSITIONS = {
 KRAKEN_FOLDERS = ["./kraken_out", "/opt/qflex/kraken_out", "/home/dev/qflex/kraken_out"]
 KRAKEN_LIBS = ["libknottykraken.so", "libsemikraken.so", "libphantomkraken.so"]
 
-# Files copied into each experiment's run folder: name in run/ -> (candidate sources, recipe that builds them).
-# A build in the checkout leaves them in ./*-qemu-saved/ (or the submodules' build/); the Docker image keeps
-# them under /opt/qflex. The first existing candidate is used, so a checkout build wins over the image's.
+# Files copied into each experiment's run folder: name in run/ -> (candidate sources, recipe); a staged checkout build (./*-qemu-saved/) wins over the image's /opt/qflex copy, the submodules' raw build/ dirs are not consulted.
 RUN_FILES = {
-    "qemu-system-aarch64": (["./fw-qemu-saved/build/qemu-system-aarch64", "./fw-qemu/build/qemu-system-aarch64", "/opt/qflex/fw-qemu-saved/build/qemu-system-aarch64"], "make fw-qemu-build"),
-    "vanilla-qemu-system-aarch64": (["./timing-qemu-saved/build/qemu-system-aarch64", "./timing-qemu/build/qemu-system-aarch64", "/opt/qflex/timing-qemu-saved/build/qemu-system-aarch64"], "make timing-qemu-build MODE=release"),
+    "qemu-system-aarch64": (["./fw-qemu-saved/build/qemu-system-aarch64", "/opt/qflex/fw-qemu-saved/build/qemu-system-aarch64"], "make fw-qemu-build"),
+    "vanilla-qemu-system-aarch64": (["./timing-qemu-saved/build/qemu-system-aarch64", "/opt/qflex/timing-qemu-saved/build/qemu-system-aarch64"], "make timing-qemu-build MODE=release"),
     "efi-virtio.rom": (["./fw-qemu-saved/pc-bios/efi-virtio.rom", "./fw-qemu/pc-bios/efi-virtio.rom", "/opt/qflex/fw-qemu-saved/pc-bios/efi-virtio.rom"], "git submodule update --init fw-qemu"),
     "efi-e1000.rom": (["./fw-qemu-saved/pc-bios/efi-e1000.rom", "./fw-qemu/pc-bios/efi-e1000.rom", "/opt/qflex/fw-qemu-saved/pc-bios/efi-e1000.rom"], "git submodule update --init fw-qemu"),
-    "qemu-img": (["./fw-qemu-saved/build/qemu-img", "./fw-qemu/build/qemu-img", "/opt/qflex/fw-qemu-saved/build/qemu-img"], "make fw-qemu-build"),
+    "qemu-img": (["./fw-qemu-saved/build/qemu-img", "/opt/qflex/fw-qemu-saved/build/qemu-img"], "make fw-qemu-build"),
     "QEMU_EFI.fd": (["./QEMU_EFI.fd"], "git checkout QEMU_EFI.fd"),
     "debug.cfg": (["./debug.cfg"], "git checkout debug.cfg"),
 }
