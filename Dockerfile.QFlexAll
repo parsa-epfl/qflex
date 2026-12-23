@@ -4,6 +4,21 @@ FROM ${BASE_IMAGE}
 
 WORKDIR /home/dev/qflex
 
+# Rust toolchain, installed as in Dockerfile.WormCacheQFlex: qflex's init warm
+# builds the WormCacheQFlex plugin of each experiment with cargo. This image
+# is built from qflex-release, not from the WormCacheQFlex image, so it does
+# not inherit that installation. Placed first: it never changes, so later
+# changes to QPoints or gem5 do not reinstall it.
+ENV RUSTUP_HOME=/home/dev/rust/rustup
+ENV CARGO_HOME=/home/dev/rust/cargo
+ENV PATH=/home/dev/rust/cargo/bin:${PATH}
+RUN curl https://sh.rustup.rs -sSf | sh -s -- -y --no-modify-path \
+ && echo 'export RUSTUP_HOME=/home/dev/rust/rustup' >> /etc/bash.bashrc \
+ && echo 'export CARGO_HOME=/home/dev/rust/cargo' >> /etc/bash.bashrc \
+ && echo 'export PATH=/home/dev/rust/cargo/bin:$PATH' >> /etc/bash.bashrc \
+ && mkdir -p /home/dev/.cargo && touch /home/dev/.cargo/env \
+ && cargo --version
+
 # Copy only what setup.sh needs to keep cache stable
 COPY --link ./QPoints/setup.sh /home/dev/qflex/QPoints/setup.sh
 COPY --link ./QPoints/bin /home/dev/qflex/QPoints/bin
@@ -13,5 +28,8 @@ RUN bash /home/dev/qflex/QPoints/setup.sh
 
 COPY --link ./WormCacheQFlex /home/dev/qflex/WormCacheQFlex
 COPY --link ./QPoints /home/dev/qflex/QPoints
+
+# Debug configuration read by qflex (the init warm fails without it)
+COPY --link ./debug.cfg /home/dev/qflex/debug.cfg
 
 CMD ["bash"]

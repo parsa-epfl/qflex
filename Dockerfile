@@ -42,6 +42,7 @@ RUN apt install -y --no-install-recommends zstd
 RUN apt install -y --no-install-recommends vim
 RUN apt install -y --no-install-recommends tmux
 RUN apt install -y --no-install-recommends htop
+RUN apt install -y --no-install-recommends device-tree-compiler
 
 # --break-system-package for ubuntu 24.04
 RUN pip install conan && pip cache purge

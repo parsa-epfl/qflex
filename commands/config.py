@@ -5,6 +5,7 @@ import pandas
 
 from .host import Host, SMTHost, HOSTS, HostType
 from .workload import Workload, create_workload
+from . import gem5_profile
 import datetime
 
 # TODO double check all the parameters and their descriptions
@@ -45,6 +46,8 @@ class SimulationContext(BaseModel):
     is_parallel: bool = Field(default=True, description="whether the simulation is parallel or not")
     check_period_quantum_coeff: float = Field(default=53.0, description="Coefficient to determine the check period based on quantum size")
     use_cd_rom: bool = Field(default=False, description="Whether to use a CD-ROM for initial setup.")
+    cpu_model: str = Field(default="max,pauth=off", description="Value of QEMU's -cpu option (model and properties)")
+    gem5: bool = Field(default=False, description="Whether the gem5 profile (commands/gem5_profile.py) is applied")
 
 def create_simulation_context(
     core_count: int,
@@ -56,6 +59,8 @@ def create_simulation_context(
     memory_gb: int,
     check_period_quantum_coeff: float=53.0,
     use_cd_rom: bool=False,
+    cpu_model: str="max,pauth=off",
+    gem5: bool=False,
 ) -> SimulationContext:
     l2_way = 16
     if core_count == 64:
@@ -70,6 +75,10 @@ def create_simulation_context(
         memory_controller_positions = "0"
     else:
         raise ValueError("Unsupported core count")
+
+    # --gem5 replaces, in memory, the qflex.args choices that gem5 constrains.
+    if gem5:
+        cpu_model, network = gem5_profile.apply(cpu_model, network)
 
     if 'none' == network.strip().lower():
         network = "-nic none"
@@ -92,6 +101,8 @@ def create_simulation_context(
         is_parallel=is_parallel,
         check_period_quantum_coeff=check_period_quantum_coeff,
         use_cd_rom=use_cd_rom,
+        cpu_model=cpu_model,
+        gem5=gem5,
     )
 
 class IPNSInfo(BaseModel):
@@ -363,7 +374,9 @@ def create_experiment_context(
     use_cd_rom: bool = False,
     machine_freq_ghz: float = 2.0,  # Default frequency, can be modified later
     include_affinity: bool = False,
-    refresh_wormcache: bool = False
+    refresh_wormcache: bool = False,
+    cpu_model: str = "max,pauth=off",
+    gem5: bool = False,
 ) -> ExperimentContext:
     # assert False
     # TODO add how to create experiment name
@@ -405,6 +418,8 @@ def create_experiment_context(
         memory_gb=memory_gb,
         check_period_quantum_coeff=check_period_quantum_coeff,
         use_cd_rom=use_cd_rom,
+        cpu_model=cpu_model,
+        gem5=gem5,
     )
 
     if host_name.upper() not in HostType.__members__.keys():
